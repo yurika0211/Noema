@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>约定与邀请 · 灯織</title>
+<link rel="stylesheet" href="/tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--noema-bg);color:var(--noema-ink);font:16px/1.65 var(--font-serif)}
+main{max-width:var(--measure);margin:auto;padding:var(--space-page)}
+h1,h2,p{margin:0 0 var(--space-tight)}
+h1{font-size:1.65rem;font-weight:500;letter-spacing:.06em}
+h2{font-size:1.15rem;font-weight:500}
+section,details{margin:var(--space-block) 0;padding:var(--space-block);background:var(--paper);border:1px solid var(--line);border-radius:12px}
+.row,header,li{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-tight)}
+header{justify-content:space-between}
+a,summary{color:var(--noema-accent)}
+button,input,select{font:inherit;color:inherit;min-width:0;max-width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:var(--paper)}
+button,summary{cursor:pointer}
+button:hover{border-color:var(--noema-accent)}
+button.primary{color:var(--paper);background:var(--noema-accent)}
+button:disabled{cursor:default;opacity:.55}
+input[type=checkbox]{accent-color:var(--noema-accent)}
+label,.note,button,li,#status{font:14px/1.6 var(--font-ui)}
+label{display:block;margin:6px 0}
+.grow,li span{flex:1 1 180px}
+.grow input{width:100%}
+.note{color:var(--mute)}
+.danger{color:var(--stop)}
+ul{padding:0;margin:0}
+li{padding:10px 0;border-top:1px solid var(--line)}
+li span,p{overflow-wrap:anywhere}
+#status{min-height:1.6em}
+[hidden]{display:none!important}
+</style>
+<script defer src="/decisions.js"></script>
+</head>
+<body>
+<main>
+<header><h1>约定与邀请</h1><a href="/">返回对话</a></header>
+<p>只在本地收件箱显示。不会拨号、访问麦克风或发送系统通知。</p>
+<form id="unlock" class="row" autocomplete="off">
+  <label class="grow">BIND_KEY <input id="key" type="password" autocomplete="off" required></label>
+  <button class="primary">打开</button>
+</form>
+<p id="status" role="status"></p>
+<div id="panel" hidden>
+  <div class="row">
+    <button id="refresh">刷新</button><button id="lock">锁定</button>
+    <button class="danger" id="retry" hidden>保存失败，检查存储后重试</button>
+  </div>
+  <section>
+    <h2>本地收件箱</h2>
+    <p id="budget"></p>
+    <p class="note">预算按最近 24 小时滚动计算。自动建议和邀请也计入总数。接受邀请只记录本次意愿，请继续使用文字对话。</p>
+    <ul id="inbox"></ul>
+  </section>
+  <section>
+    <h2>联系偏好</h2>
+    <form id="preferences" autocomplete="off">
+      <label><input type="checkbox" id="enabled"> 开启本地约定，记录已完成对话和活动的事件编号、类型、时间</label>
+      <p class="note">关闭后停止记录并移除所有待办约定。关系只影响本页行为，尚未接入对话模型。</p>
+      <div class="row">
+        <label>关系 <select id="mode"><option value="paused">暂停</option><option value="friend">朋友</option><option value="romantic">恋人</option></select></label>
+        <label>每日上限 <input type="number" min="0" max="8" id="limit" required></label>
+      </div>
+      <label><input type="checkbox" id="suggestions"> 根据阅读或故事进度提出建议</label>
+      <label><input type="checkbox" id="invitations"> 对话完成后允许通话邀请，有效期 1 小时</label>
+      <label><input type="checkbox" id="dnd"> 全天免打扰</label>
+      <div class="row">
+        <label>静默开始 <input type="time" id="from"></label>
+        <label>结束 <input type="time" id="to"></label>
+        <label class="grow">时区 <input id="zone" required placeholder="Asia/Shanghai"></label>
+      </div>
+      <p class="note">静默时段支持跨午夜，两格同时留空可关闭。到期时若暂停、静默或超限，约定会标记为跳过，之后不会补发。</p>
+      <button class="primary">保存偏好</button>
+    </form>
+  </section>
+  <section>
+    <h2>我的约定</h2>
+    <form id="schedule" class="row" autocomplete="off">
+      <label class="grow">提醒内容 <input id="text" maxlength="240" required></label>
+      <label>到期时间（设备本地） <input id="due" type="datetime-local" required></label>
+      <button class="primary" id="add">添加约定</button>
+    </form>
+    <ul id="reminders"></ul>
+  </section>
+  <details>
+    <summary>最近一次判断依据</summary>
+    <p class="note">这些数值是本地规则的计算结果，不能证明真实情感。对照组仅移除本次之前的活动历史。</p>
+    <p id="evidence"></p>
+    <p id="profile" class="note"></p>
+  </details>
+  <button id="clear" class="danger">清除本页记录并关闭</button>
+  <p class="note">保留防止超额的短期计数时间和冷却期限。不会删除会话、活动或其他账本。</p>
+</div>
+</main>
+</body>
+</html>
