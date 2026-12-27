@@ -14,12 +14,13 @@ type reminder struct {
 }
 
 type message struct {
-	ID     string    `json:"id"`
-	Text   string    `json:"text"`
-	Kind   string    `json:"kind"`
-	At     time.Time `json:"at"`
-	Source string    `json:"source"`
-	Answer string    `json:"answer,omitempty"`
+	ID        string    `json:"id"`
+	Text      string    `json:"text"`
+	Kind      string    `json:"kind"`
+	At        time.Time `json:"at"`
+	Source    string    `json:"source"`
+	Answer    string    `json:"answer,omitempty"`
+	SessionID string    `json:"session_id,omitempty"`
 }
 
 type state struct {
@@ -53,7 +54,8 @@ func (s state) clone() state {
 
 func (s *state) setPreferences(p preferences, now time.Time) {
 	for i, m := range s.Inbox {
-		if m.Answer == "pending" && (!p.Enabled || !p.Invitations || p.Mode != s.Preferences.Mode || p.DND) {
+		if (m.Answer == "pending" || m.Answer == "accept" || m.Answer == "consumed") &&
+			(!p.Invitations || p.Mode != s.Preferences.Mode || p.DailyLimit == 0 || p.blocked(now) != "") {
 			s.Inbox[i].Answer = "revoked"
 		}
 	}
@@ -95,6 +97,7 @@ func generate(mode string, e event, plan choice, text string, now time.Time) mes
 		m.ID = e.ID
 	case "invite":
 		m.Answer = "pending"
+		m.SessionID = e.SessionID
 		m.Text = "想像朋友一样聊一会儿吗？"
 		if mode == "romantic" {
 			m.Text = "想和你单独聊一会儿，愿意吗？"
@@ -160,7 +163,7 @@ func (s *state) observe(e event, now time.Time) bool {
 func (s *state) processDue(now time.Time) bool {
 	changed := false
 	for i, m := range s.Inbox {
-		if m.Answer == "pending" && now.Sub(m.At) >= inviteLifetime {
+		if (m.Answer == "pending" || m.Answer == "accept") && now.Sub(m.At) >= inviteLifetime {
 			s.Inbox[i].Answer = "expired"
 			changed = true
 		}
@@ -191,7 +194,7 @@ func (s *state) processDue(now time.Time) bool {
 
 func (s *state) respond(id, answer string, now time.Time) bool {
 	for i, m := range s.Inbox {
-		if m.ID != id || m.Answer != "pending" || now.Sub(m.At) >= inviteLifetime {
+		if m.ID != id || m.Answer != "pending" || now.Before(m.At) || now.Sub(m.At) >= inviteLifetime {
 			continue
 		}
 		if answer == "accept" && (!s.Preferences.Invitations || s.Preferences.blocked(now) != "") {

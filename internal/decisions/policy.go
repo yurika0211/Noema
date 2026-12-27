@@ -79,9 +79,11 @@ func (p preferences) blocked(now time.Time) string {
 
 // No conversation text or activity content crosses the observation boundary.
 type event struct {
-	ID   string    `json:"event_id"`
-	Kind string    `json:"kind"`
-	At   time.Time `json:"at"`
+	// Only an actual invitation retains the originating session, never the progress log.
+	SessionID string    `json:"-"`
+	ID        string    `json:"event_id"`
+	Kind      string    `json:"kind"`
+	At        time.Time `json:"at"`
 }
 
 type interest struct {
