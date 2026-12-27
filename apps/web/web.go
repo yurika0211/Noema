@@ -7,7 +7,7 @@ import (
 	"net/http"
 )
 
-//go:embed index.html app.js trace.html trace.js
+//go:embed tokens.css index.html app.js trace.html trace.js
 var files embed.FS
 
 func Handler() http.Handler {
