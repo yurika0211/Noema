@@ -29,6 +29,50 @@ if (saved.ws) {
 }
 
 
+const memoryPanel = document.querySelector("#memory");
+const facts = document.querySelector("#facts");
+let selectionVersion = 0;
+function resetSelection(hide = false) {
+  ++selectionVersion;
+  if (facts) facts.replaceChildren();
+  if (hide && memoryPanel) memoryPanel.hidden = true;
+}
+function selectedFacts() {
+  if (!memoryPanel || memoryPanel.hidden) return [];
+  return Array.from(facts.querySelectorAll("input:checked"), el => el.ref);
+}
+if (memoryPanel) {
+  keyInput.addEventListener("input", () => resetSelection());
+  document.querySelector("#load-memory").addEventListener("click", async () => {
+    resetSelection();
+    const version = selectionVersion;
+    try {
+      const groups = await Promise.all(["user", "character"].map(async subject => {
+        const res = await fetch("/v1/inspector/records?namespace=memory&subject_id=" + subject, {
+          headers: { Authorization: "Bearer " + keyInput.value.trim() }, redirect: "error", cache: "no-store"
+        });
+        if (!res.ok) throw Error();
+        return (await res.json()).records || [];
+      }));
+      if (version !== selectionVersion) return;
+      for (const r of groups.flat().reverse()) {
+        const p = r.provenance;
+        if (r.status !== "active" || p?.domain !== "real_interaction" || p.claim !== "fact" ||
+            p.source !== r.subject_id || !r.payload?.text) continue;
+        const row = document.createElement("label");
+        row.style.display = "block";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.ref = { subject_id: r.subject_id, event_id: r.event_id, revision: r.revision, consent_generation: r.consent_generation };
+        row.append(box, (r.subject_id === "user" ? "我" : "灯織") + " · " + r.payload.text);
+        facts.append(row);
+      }
+      if (!facts.childElementCount) facts.textContent = "还没有可引用的现实事实。可在检查页从原始事件生成事实投影。";
+    } catch {
+      if (version === selectionVersion) facts.textContent = "读取失败，请核对密钥。";
+    }
+  });
+}
 let socket = null;
 let sessionId = saved.sessionId || "";
 let lastSeq = Number(saved.lastSeq || 0);
@@ -158,6 +202,7 @@ function send(obj) {
 
 function connect() {
   setNote("");
+  resetSelection(true);
   const previous = socket;
   let url, mine;
   try {
@@ -192,6 +237,7 @@ function connect() {
   socket.addEventListener("message", (ev) => { if (socket === mine) onFrame(ev.data); });
   socket.addEventListener("close", () => {
     if (socket !== mine) return;
+    resetSelection(true);
     setStatus("已断开");
     finishTurn();
   });
@@ -216,7 +262,14 @@ function onFrame(raw) {
     if (running) showWork(true);
   }
   const helloSession = env.payload && env.payload.session_id;
-  if (env.type === "hello" && helloSession) sessionId = helloSession;
+  if (env.type === "hello" && helloSession) {
+    sessionId = helloSession;
+    if (memoryPanel) {
+      const url = new URL(endpoint);
+      const sameOrigin = url.host === location.host && url.protocol === (location.protocol === "https:" ? "wss:" : "ws:");
+      memoryPanel.hidden = !(sameOrigin && env.payload.capabilities?.controlled_memory);
+    }
+  }
   persist();
   const text = env.payload && (env.payload.text || env.payload.error || "");
   if (env.type === "hello") setStatus("已连接 · " + (sessionId || "未分配"));
@@ -253,6 +306,8 @@ document.querySelector("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const message = draftEl.value.trim();
   if (!message || running) return;
+  const memory = selectedFacts();
+  if (memory.length > 4) { setNote("每轮最多引用四条事实。", true); return; }
   requestId = crypto.randomUUID ? crypto.randomUUID()
     : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
   const ok = send({
@@ -261,9 +316,10 @@ document.querySelector("#form").addEventListener("submit", (ev) => {
     client_request_id: requestId,
     session_id: sessionId || undefined,
     character_id: "hiori",
-    payload: { message },
+    payload: memory.length ? { message, memory } : { message },
   });
   if (!ok) { setNote("还没连上。展开底部连接。", true); return; }
+  resetSelection();
   line("user", message, requestId);
   draftEl.value = "";
   runId = "";

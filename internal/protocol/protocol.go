@@ -36,8 +36,16 @@ type Envelope struct {
 	Payload         json.RawMessage `json:"payload,omitempty"`
 }
 
+type MemoryRef struct {
+	SubjectID         string `json:"subject_id"`
+	EventID           string `json:"event_id"`
+	Revision          uint64 `json:"revision"`
+	ConsentGeneration uint64 `json:"consent_generation"`
+}
+
 type ChatPayload struct {
-	Message string `json:"message"`
+	Memory  []MemoryRef `json:"memory,omitempty"`
+	Message string      `json:"message"`
 }
 
 type ErrorPayload struct {

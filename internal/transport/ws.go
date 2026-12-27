@@ -32,17 +32,19 @@ var upgrader = websocket.Upgrader{
 }
 
 type Server struct {
-	Addr        string
-	APIKey      string
-	CharacterID string
-	Engine      engine.Engine
-	Log         *eventlog.Store
-	Ledger      *estuary.Ledger
-	Observe     *observe.Logger
-	Activity    http.Handler
-	Decisions   http.Handler
-	OnChat      func(eventID string, at time.Time) error
-	Probe       bool
+	Addr          string
+	APIKey        string
+	CharacterID   string
+	Engine        engine.Engine
+	Log           *eventlog.Store
+	Ledger        *estuary.Ledger
+	Observe       *observe.Logger
+	Activity      http.Handler
+	Decisions     http.Handler
+	Relationship  func() string
+	OnSessionChat func(id, session string, at time.Time) error
+	OnChat        func(eventID string, at time.Time) error
+	Probe         bool
 
 	mu      sync.Mutex
 	httpSrv *http.Server
@@ -333,7 +335,12 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 	if message == "" {
 		return "", fmt.Errorf("%w: empty message", engine.ErrInvalidRequest)
 	}
-	runID, replay, err := s.Log.BeginRun("local", sessionID, env.ClientRequestID, message)
+	body.Message = message
+	host, err := s.hostContext(body.Memory)
+	if err != nil {
+		return "", err
+	}
+	runID, replay, err := s.Log.BeginRun("local", sessionID, env.ClientRequestID, inputIdentity(body))
 	if err != nil {
 		return "", err
 	}
@@ -352,6 +359,7 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 		return runID, nil
 	}
 	events, err := s.Engine.StartTurn(ctx, engine.RunRequest{
+		HostContext: host, RunID: runID,
 		OwnerID:         "local",
 		CharacterID:     s.CharacterID,
 		SessionID:       sessionID,
@@ -462,7 +470,7 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 				}
 				// Only completed, durably recorded turns affect local preferences.
 				// This optional projection must not retry or invalidate a chat.
-				if s.OnChat != nil && s.OnChat(stored.EventID, stored.CreatedAt) != nil {
+				if (s.OnSessionChat != nil && s.OnSessionChat(stored.EventID, sessionID, stored.CreatedAt) != nil) || (s.OnChat != nil && s.OnChat(stored.EventID, stored.CreatedAt) != nil) {
 					class = "decision_observe"
 				}
 				if err := writeJSON(conn, stored); err != nil {

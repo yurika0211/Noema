@@ -61,14 +61,29 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	adapter, err := lucky.Open(lucky.Config{
+	var adapter interface {
+		engine.Engine
+		HomeDir() string
+	}
+	cfg := lucky.Config{
 		HomeDir:      *home,
 		Provider:     envOr("NOEMA_PROVIDER", "openai"),
 		Model:        envOr("NOEMA_MODEL", "gpt-5.4-mini"),
 		APIKey:       os.Getenv("NOEMA_API_KEY"),
 		APIBase:      os.Getenv("NOEMA_API_BASE"),
 		SystemPrompt: prompt,
-	})
+	}
+	switch envOr("NOEMA_ENGINE", "sdk") {
+	case "sdk":
+		adapter, err = lucky.Open(cfg)
+	case "controlled":
+		if os.Getenv("NOEMA_MODE") == "probe" {
+			return fmt.Errorf("controlled mode unavailable in probe")
+		}
+		adapter, err = lucky.OpenControlled(cfg)
+	default:
+		return fmt.Errorf("NOEMA_ENGINE must be sdk or controlled")
+	}
 	if err != nil {
 		return err
 	}

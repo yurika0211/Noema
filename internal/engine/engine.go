@@ -17,8 +17,9 @@ type Engine interface {
 	Close() error
 }
 
-// RunRequest 是一轮用户输入。HostContext 在当前 SDK pin 上必须被拒绝。
+// RunRequest 是一轮用户输入。只有声明受控上下文的适配器可接受 HostContext。
 type RunRequest struct {
+	RunID           string
 	OwnerID         string
 	CharacterID     string
 	SessionID       string
@@ -26,9 +27,6 @@ type RunRequest struct {
 	ClientRequestID string
 	HostContext     *HostContext
 }
-
-// HostContext 是拟新增的逐轮宿主上下文。当前 Lucky Agent SDK 没有对应字段。
-type HostContext struct{}
 
 // ApprovalDecision 绑定一次具体工具动作。当前 SDK 没有回传 API。
 type ApprovalDecision struct {

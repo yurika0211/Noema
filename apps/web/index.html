@@ -179,6 +179,13 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
     <button id="stop" class="stop" type="button" hidden>停止</button>
   </form>
   <div class="note" id="note" role="status"></div>
+  <details class="setup" id="memory" hidden>
+    <summary>仅本轮引用事实</summary>
+    <p class="aside">受控模式仅发送本轮原文、角色原则、关系边界和你勾选的原话。所选内容将发往服务端配置的模型。发送后清空选择。</p>
+    <button type="button" id="load-memory">查看可引用的事实</button>
+    <a href="/inspector">检查与修订来源</a>
+    <div id="facts" style="max-height:9rem;overflow:auto;overflow-wrap:anywhere"></div>
+  </details>
   <details class="setup">
     <summary>连接</summary>
     <div class="bar">

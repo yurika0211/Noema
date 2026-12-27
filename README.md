@@ -2,7 +2,7 @@
 
 独立产品入口。Lucky Agent 只作为进程内执行引擎，不复用它的工作台界面。
 
-运行时和 Android 客户端在同一个仓库。第一期样品证明：独立 HomeDir、固定会话、文本流、取消、capability 报告，事件日志落盘重放，以及 `noema.v1` WebSocket。本地偏好、约定、作品手记与账本检查现已接入。它们不会给模型注入关系或私密记忆。
+运行时和 Android 客户端在同一个仓库。第一期样品证明：独立 HomeDir、固定会话、文本流、取消、capability 报告，事件日志落盘重放，以及 `noema.v1` WebSocket。本地偏好、约定、作品手记与账本检查现已接入。默认 SDK 不注入产品关系或私密记忆。可选的[受控模型连接](docs/controlled.md)支持逐轮授权和来源校验。
 
 [路线、依赖与验证矩阵](docs/roadmap.md) · [账本检查](docs/continuity.md) · [约定与邀请](docs/decisions.md) · [作品手记](docs/activity.md)
 
@@ -16,7 +16,7 @@
 - Android 文本壳：`apps/android`
 - Web 样品：`apps/web`（由 `-listen` 提供，不是 Lucky 工作台）
 - 角色原则：`characters/hiori/SOUL.md`（初始化写入独立 HomeDir，不是逐轮注入）
-- Estuary 契约：`docs/estuary-event.schema.json`。进程内双主体账本在 `internal/estuary`，由 `-listen` 打开，落在 `-state-dir` / `NOEMA_STATE_DIR` 的 `estuary/events.jsonl`。同一目录下 `estuary/index/<subject>.sqlite` 是按主体隔离的文本索引（Noema 自己的 sqlite 投影，不导入私有 estuary 模块）。不是第三个服务，也不把账本或检索结果注入模型。本地检查与检索可用，模型召回未接入
+- Estuary 契约：`docs/estuary-event.schema.json`。进程内双主体账本在 `internal/estuary`，由 `-listen` 打开，落在 `-state-dir` / `NOEMA_STATE_DIR` 的 `estuary/events.jsonl`。同一目录下 `estuary/index/<subject>.sqlite` 是按主体隔离的文本索引（Noema 自己的 sqlite 投影，不导入私有 estuary 模块）。不是第三个服务，也不把账本或检索结果注入模型。本地检查与检索可用。受控模式只引用明确勾选的事实投影
 - 为什么嵌入 SDK、不起 Estuary 服务：`docs/adr/0001-embed-sdk.md`
 - 回合观测：stderr 一行 `component=turn`，只有协议版本、session、run、client_request_id、状态、耗时、首段时间和字节数。不写对话正文
 - 当前 SDK pin **没有** 宿主上下文、审批回传、`ui_delta`。对应方法返回 `unsupported`。
@@ -28,14 +28,14 @@
 变量名见 `.env.example`。不要把真实 key 写进仓库。
 
 ```bash
-export NOEMA_API_KEY=...          # 模型供应商密钥。live 模式必填
+export NOEMA_API_KEY=...          # 模型供应商密钥。默认 SDK 的 live 模式必填
 export NOEMA_BIND_KEY=...         # 必填。没有它 /v1/* 一律 401，loopback 也一样
 export NOEMA_HOME=/var/lib/noema/owners/demo/characters/hiori/lucky-home
 export NOEMA_STATE_DIR=/var/lib/noema/state   # 可选，默认 data/noema-state
 ./scripts/noema-up.sh
 ```
 
-`scripts/noema-up.sh` 就是上面这条 `go run ./cmd/noema -listen`，默认 `127.0.0.1:8787`（可用 `NOEMA_LISTEN` 改）。没有 `NOEMA_BIND_KEY` 直接退出。`NOEMA_HOME` 含 `.luckyagent` 直接退出。`NOEMA_MODE=live`（默认）在没有 `NOEMA_API_KEY` 时退出，并提示改用 probe。`NOEMA_MODE=probe` 允许本地活动、约定、账本检查和协议回放，拒绝模型对话。请用独立测试目录，probe 的本地修改仍会落盘。
+`scripts/noema-up.sh` 就是上面这条 `go run ./cmd/noema -listen`，默认 `127.0.0.1:8787`（可用 `NOEMA_LISTEN` 改）。没有 `NOEMA_BIND_KEY` 直接退出。`NOEMA_HOME` 含 `.luckyagent` 直接退出。`NOEMA_MODE=live`（默认）使用 SDK 时在没有 `NOEMA_API_KEY` 时退出，并提示改用 probe。`NOEMA_MODE=probe` 允许本地活动、约定、账本检查和协议回放，拒绝模型对话。请用独立测试目录，probe 的本地修改仍会落盘。
 
 等价的手写命令：
 

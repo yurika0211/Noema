@@ -26,7 +26,10 @@ func configureProduct(ctx context.Context, stateDir string, srv *transport.Serve
 	}
 	srv.Activity = works
 	srv.Decisions = preferences
-	srv.OnChat = func(id string, at time.Time) error { return decisions.ObserveChat(preferences, id, at) }
+	srv.Relationship = func() string { return decisions.Mode(preferences) }
+	srv.OnSessionChat = func(id, session string, at time.Time) error {
+		return decisions.ObserveSessionChat(preferences, id, session, at)
+	}
 	srv.Probe = os.Getenv("NOEMA_MODE") == "probe"
 	return nil
 }
