@@ -2,5 +2,9 @@
   "space_page": 22,
   "space_block": 16,
   "space_tight": 8,
-  "measure": 720
+  "measure": 720,
+  "space_inline": 12,
+  "space_small": 4,
+  "touch": 44,
+  "compact": 640
 }

@@ -5,9 +5,9 @@
   --noema-accent:#355e4b;
   --paper:#fbf8f1;
   --mute:#7a756c;
-  --line:#e4ddd0;
   --you:#ebe4d6;
   --stop:#7a3a32;
+  --line:#e4ddd0;
   --space-page:22px;
   --space-block:16px;
   --space-tight:8px;
@@ -17,6 +17,7 @@
   --font-ui:ui-sans-serif,system-ui,sans-serif;
   --measure:720px;
   --touch:44px;
+  --compact:640px;
   --control-button:var(--noema-accent);
   --control-field:var(--paper);
   --control-card:var(--paper);

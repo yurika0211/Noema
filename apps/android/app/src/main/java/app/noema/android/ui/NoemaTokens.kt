@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-// 与 res/values/colors.xml 同名同值，再与 apps/web/index.html :root 手对齐。
+// Generated token declarations from apps/tokens via scripts/tokens.py.
 object NoemaColors {
     val noema_bg = Color(0xFFF4F1EA)
     val noema_ink = Color(0xFF1C1A16)
@@ -15,6 +15,7 @@ object NoemaColors {
     val noema_mute = Color(0xFF7A756C)
     val noema_you = Color(0xFFEBE4D6)
     val noema_stop = Color(0xFF7A3A32)
+    val noema_line = Color(0xFFE4DDD0)
 }
 
 object NoemaSpace {
@@ -22,6 +23,18 @@ object NoemaSpace {
     val space_block = 16.dp
     val space_tight = 8.dp
     val measure = 720.dp
+    val space_inline = 12.dp
+    val space_small = 4.dp
+    val touch = 44.dp
+    val compact = 640.dp
+}
+
+object NoemaControls {
+    val button = NoemaColors.noema_accent
+    val field = NoemaColors.noema_paper
+    val card = NoemaColors.noema_paper
+    val danger = NoemaColors.noema_stop
+    val border = NoemaColors.noema_line
 }
 
 private val NoemaScheme = lightColorScheme(

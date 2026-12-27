@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tokens = JSON.parse(readFileSync(join(root, "apps/tokens/colors.json"), "utf8"));
 const cssName = {
+  noema_line: "--line",
   noema_bg: "--noema-bg",
   noema_ink: "--noema-ink",
   noema_accent: "--noema-accent",
@@ -14,9 +15,9 @@ const cssName = {
   noema_stop: "--stop",
 };
 
-const html = readFileSync(join(root, "apps/web/index.html"), "utf8");
+const html = readFileSync(join(root, "apps/web/tokens.css"), "utf8");
 const rootBlock = html.match(/:root\{([\s\S]*?)\}/);
-if (!rootBlock) fail("apps/web/index.html has no :root");
+if (!rootBlock) fail("apps/web/tokens.css has no :root");
 const xml = readFileSync(join(root, "apps/android/app/src/main/res/values/colors.xml"), "utf8");
 const kt = readFileSync(join(root, "apps/android/app/src/main/java/app/noema/android/ui/NoemaTokens.kt"), "utf8");
 
@@ -48,6 +49,10 @@ const spaceCss = {
   space_block: "--space-block",
   space_tight: "--space-tight",
   measure: "--measure",
+  space_inline: "--space-inline",
+  space_small: "--space-small",
+  compact: "--compact",
+  touch: "--touch",
 };
 for (const [key, raw] of Object.entries(space)) {
   const want = String(raw);
