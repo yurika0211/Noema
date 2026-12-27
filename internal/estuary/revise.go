@@ -138,10 +138,15 @@ func (l *Ledger) Revise(in RevisionRequest) (Record, error) {
 		}
 		next[i] = r
 	}
-	if err := l.replaceLocked(next); err != nil {
+	if err := l.evictLocked(next); err != nil {
+		l.indexDirty = true
 		return Record{}, err
 	}
-	return cloneRecord(next[pos]), nil
+	if err := l.replaceLocked(next); err != nil {
+		l.indexDirty = true
+		return Record{}, err
+	}
+	return cloneRecord(next[pos]), l.indexRecordLocked(next[pos])
 }
 
 // 低频修订原子替换当前文件，避免 JSONL 的旧行在重启时恢复或留存已删正文。

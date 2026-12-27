@@ -232,7 +232,7 @@ func (l *Ledger) Recall(subjectID, namespace, query string) ([]Record, error) {
 }
 
 func (r Record) recallable(now time.Time) bool {
-	return r.at(now).Status == Active && r.Provenance != nil && r.Provenance.Domain == Interaction &&
+	return (r.Namespace != NamespaceMemory || !r.root()) && r.at(now).Status == Active && r.Provenance != nil && r.Provenance.Domain == Interaction &&
 		!r.Provenance.Fictional && r.Provenance.Claim == Fact && r.Provenance.Source == r.SubjectID
 }
 

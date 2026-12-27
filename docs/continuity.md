@@ -17,10 +17,17 @@ Noema 的 `estuary/events.jsonl` 保存每个事件在每个主体下的最新�
 | --- | --- |
 | GET `records?subject_id=user&namespace=event&status=all` | 返回 `records`，最近 100 条按写入顺序排列。有 `next_before_event_id` 时把它作为下一页的 `before_event_id`。 |
 | POST `recall` | `{"subject_id":"user","namespace":"event","query":"路线"}`，按字面子串找最近 20 条，返回 `records`。查询词不进 URL。 |
+| POST `search` | 请求结构同 `recall`，仅支持 `namespace=event`，返回 `hits`，最多 5 条。每条含 `subject_id`、`event_id`、`content` 和 `score`。 |
 | POST `project` | `{"subject_id":"user","event_id":"evt_1","revision":1,"claim":"fact"}`，返回 `record`。推断改用 `"claim":"inference"` 并附 `text`。投影后在 `namespace=memory` 查看。 |
 | POST `revise` | `{"subject_id":"user","namespace":"event","event_id":"evt_1","revision":1,"action":"correct","text":"我喜欢路线 A"}`，返回新 `record`。过期或删除将 action 改为 `expire` 或 `delete` 并移除 text。 |
 
 `namespace` 可选值见[事件契约](estuary-event.schema.json)。无效请求返回 400，未找到返回 404，版本或状态冲突返回 409。发生冲突应重新读取最新版本。检查请求返回 `Cache-Control: no-store`。
+
+## 主体索引
+
+每个主体各有一份 `estuary/index/<subject>.sqlite`。需要启用 CGO 的 SQLite 驱动。挂接索引时按账本重建，在线修订先清旧投影。到了下一个生效或到期边界，首次索引查询会刷新投影。每条命中还要通过同主体、同事件、当前状态与正文一致性检查。只有现实事件原文进索引，记忆投影不会被重复索引。
+
+对照查询可以给 `recall` 和 `search` 相同的事件请求。本地 hash 模式用空白分词后的字面命中比例排序，无法证明语义相关性。索引缺失或同步失败时不会返回未经核验的内容。发生存储错误时，先重新检查账本的版本，避免重复提交。
 
 ## 修订、过期和撤回
 

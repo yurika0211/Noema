@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,10 +18,10 @@ import (
 
 // Hit 是某一主体索引里的一条命中。不含其他主体的正文。
 type Hit struct {
-	SubjectID string
-	EventID   string
-	Content   string
-	Score     float64
+	SubjectID string  `json:"subject_id"`
+	EventID   string  `json:"event_id"`
+	Content   string  `json:"content"`
+	Score     float64 `json:"score"`
 }
 
 // Embedder 产生查询与正文的向量。测试传入确定性实现；默认是本地 hash。
@@ -36,10 +37,11 @@ type Embedder interface {
 // 本切片用本地 hash embedder，不调用 RAG_URL，也不把命中送进模型。
 // 私有 estuary 模块还不能被公开 CI 拉取，所以投影留在 Noema，不复制 RAG 实现。
 type Index struct {
-	mu    sync.Mutex
-	dir   string
-	emb   Embedder
-	files map[string]*subjectDB
+	mu     sync.Mutex
+	dir    string
+	emb    Embedder
+	files  map[string]*subjectDB
+	closed bool
 }
 
 type subjectDB struct {
@@ -66,24 +68,13 @@ func OpenIndex(stateDir string, emb Embedder) (*Index, error) {
 	return &Index{dir: abs, emb: emb, files: make(map[string]*subjectDB)}, nil
 }
 
-// Project 把一条已写入账本的记录投进该主体自己的索引。
-// fictional=true 只留在 jsonl，不进现实索引。
-func (idx *Index) Project(ctx context.Context, rec Record) error {
-	if idx == nil {
-		return nil
-	}
-	if fictionalOf(rec) {
-		return nil
-	}
-	text := payloadText(rec)
-	if strings.TrimSpace(text) == "" || strings.TrimSpace(rec.EventID) == "" {
-		return nil
-	}
-	store, err := idx.subject(rec.SubjectID)
-	if err != nil {
-		return err
-	}
-	vec, err := idx.emb.Embed(ctx, text)
+type statementWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func (idx *Index) write(ctx context.Context, db statementWriter, rec Record) error {
+	body := text(rec)
+	vec, err := idx.emb.Embed(ctx, body)
 	if err != nil {
 		return fmt.Errorf("estuary: embed record: %w", err)
 	}
@@ -91,33 +82,33 @@ func (idx *Index) Project(ctx context.Context, rec Record) error {
 	if err != nil {
 		return fmt.Errorf("estuary: encode vector: %w", err)
 	}
-	_, err = store.db.ExecContext(ctx, `
+	_, err = db.ExecContext(ctx, `
 		INSERT INTO texts(event_id, content, vector) VALUES(?, ?, ?)
 		ON CONFLICT(event_id) DO UPDATE SET content=excluded.content, vector=excluded.vector
-	`, rec.EventID, text, string(raw))
+	`, rec.EventID, body, string(raw))
 	if err != nil {
 		return fmt.Errorf("estuary: project record: %w", err)
 	}
 	return nil
 }
 
-// Search 只查 subjectID 对应的 sqlite。其他主体的 payload 不在这个文件里。
-func (idx *Index) Search(ctx context.Context, subjectID, query string) ([]Hit, error) {
-	if idx == nil {
-		return nil, fmt.Errorf("estuary: nil index")
-	}
-	subjectID = strings.TrimSpace(subjectID)
+// 仅供 Ledger.Search 在锁内调用，不能绕过来源校验。
+func (idx *Index) search(ctx context.Context, subjectID, query string, allowed func(string, string) bool) ([]Hit, error) {
 	query = strings.TrimSpace(query)
-	if subjectID == "" || query == "" {
-		return nil, fmt.Errorf("estuary: subject_id and query are required")
-	}
 	store, err := idx.subject(subjectID)
 	if err != nil {
 		return nil, err
 	}
-	qvec, err := idx.emb.Embed(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("estuary: embed query: %w", err)
+	parts := strings.Fields(query)
+	var qvec []float64
+	switch idx.emb.(type) {
+	case HashEmbedder, *HashEmbedder:
+		// 本地 hash 没有语义相似度，不能仅凭随机正分返回无关私密文本。
+	default:
+		qvec, err = idx.emb.Embed(ctx, query)
+		if err != nil {
+			return nil, fmt.Errorf("estuary: embed query: %w", err)
+		}
 	}
 	rows, err := store.db.QueryContext(ctx, `SELECT event_id, content, vector FROM texts`)
 	if err != nil {
@@ -130,14 +121,16 @@ func (idx *Index) Search(ctx context.Context, subjectID, query string) ([]Hit, e
 		if err := rows.Scan(&eventID, &content, &raw); err != nil {
 			return nil, err
 		}
-		var vec []float64
-		if err := json.Unmarshal([]byte(raw), &vec); err != nil {
+		if !allowed(eventID, content) {
 			continue
 		}
-		score := cosine(qvec, vec)
-		lexical := tokenOverlap(query, content)
-		if lexical > score {
-			score = lexical
+		score := tokenOverlap(parts, content)
+		if len(qvec) > 0 {
+			var vec []float64
+			if err := json.Unmarshal([]byte(raw), &vec); err != nil {
+				continue
+			}
+			score = max(score, cosine(qvec, vec))
 		}
 		if score <= 0 {
 			continue
@@ -148,13 +141,13 @@ func (idx *Index) Search(ctx context.Context, subjectID, query string) ([]Hit, e
 			Content:   content,
 			Score:     score,
 		})
+		sortHits(out)
+		if len(out) > 5 {
+			out = out[:5]
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	sortHits(out)
-	if len(out) > 5 {
-		out = out[:5]
 	}
 	return out, nil
 }
@@ -166,6 +159,7 @@ func (idx *Index) Close() error {
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	idx.closed = true
 	var first error
 	for subject, store := range idx.files {
 		if err := store.db.Close(); err != nil && first == nil {
@@ -177,20 +171,27 @@ func (idx *Index) Close() error {
 }
 
 func (idx *Index) subject(subjectID string) (*subjectDB, error) {
-	subjectID = strings.TrimSpace(subjectID)
-	if subjectID == "" {
-		return nil, fmt.Errorf("estuary: subject_id is required")
+	if !validScope(subjectID, NamespaceEvent) {
+		return nil, errInvalid
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	if idx.closed {
+		return nil, errConflict
+	}
 	if store, ok := idx.files[subjectID]; ok {
 		return store, nil
 	}
-	path := filepath.Join(idx.dir, "estuary", "index", subjectFile(subjectID))
-	db, err := sql.Open("sqlite3", path)
+	path := filepath.ToSlash(filepath.Join(idx.dir, "estuary", "index", subjectID+".sqlite"))
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "_secure_delete=on&_journal_mode=DELETE"}
+	db, err := sql.Open("sqlite3", dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("estuary: open subject index %s: %w", subjectID, err)
 	}
+	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS texts (
 		event_id TEXT PRIMARY KEY,
 		content TEXT NOT NULL,
@@ -202,30 +203,6 @@ func (idx *Index) subject(subjectID string) (*subjectDB, error) {
 	store := &subjectDB{db: db}
 	idx.files[subjectID] = store
 	return store, nil
-}
-
-func payloadText(rec Record) string {
-	if rec.Payload == nil {
-		return ""
-	}
-	text, _ := rec.Payload["text"].(string)
-	return text
-}
-
-func subjectFile(subjectID string) string {
-	safe := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			return r
-		default:
-			return '_'
-		}
-	}, subjectID)
-	if safe == "" || safe != subjectID {
-		sum := sha256.Sum256([]byte(subjectID))
-		safe = fmt.Sprintf("s-%x", sum[:6])
-	}
-	return safe + ".sqlite"
 }
 
 func cosine(a, b []float64) float64 {
@@ -248,8 +225,7 @@ func cosine(a, b []float64) float64 {
 	return dot / (math.Sqrt(na) * math.Sqrt(nb))
 }
 
-func tokenOverlap(query, content string) float64 {
-	parts := strings.Fields(query)
+func tokenOverlap(parts []string, content string) float64 {
 	if len(parts) == 0 {
 		return 0
 	}

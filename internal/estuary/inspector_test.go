@@ -11,6 +11,7 @@ import (
 
 func TestInspectorHTTP(t *testing.T) {
 	l := openTestLedger(t, t.TempDir())
+	attachTestIndex(t, l)
 	chat(t, l, "evt", "路线 A", "路线 B")
 	mux := http.NewServeMux()
 	mux.Handle("/v1/inspector/", http.StripPrefix("/v1/inspector", Inspector(l)))
@@ -42,6 +43,11 @@ func TestInspectorHTTP(t *testing.T) {
 	request("GET", "/recall", "", 405)
 	request("POST", "/project", "", 415)
 	request("POST", "/project", `{"subject_id":"user","event_id":"evt","revision":1,"claim":"fact"}`, 200)
+	const search = `{"subject_id":"user","namespace":"event","query":"路线"}`
+	if got := request("POST", "/search", search, 200); !strings.Contains(got, `"content":"路线 A"`) {
+		t.Fatalf("missing hit %s", got)
+	}
+	request("POST", "/search", strings.Replace(search, "event", "memory", 1), 400)
 	const recall = `{"subject_id":"user","namespace":"memory","query":"路线"}`
 	if !strings.Contains(request("POST", "/recall", recall, 200), "路线 A") {
 		t.Fatal("projected record missing")
@@ -54,6 +60,9 @@ func TestInspectorHTTP(t *testing.T) {
 	request("POST", "/revise", strings.Replace(revise, "evt", "missing", 1), 404)
 	request("POST", "/revise", revise, 200)
 	request("POST", "/revise", revise, 409)
+	if strings.Contains(request("POST", "/search", search, 200), "路线 A") {
+		t.Fatal("stale index")
+	}
 	if strings.Contains(request("POST", "/recall", recall, 200), "路线 A") {
 		t.Fatal("stale result")
 	}
