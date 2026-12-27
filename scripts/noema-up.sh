@@ -33,6 +33,7 @@ case "$mode" in
     fi
     ;;
   probe)
+    unset NOEMA_API_KEY
     ;;
   *)
     echo "noema-up: NOEMA_MODE must be live or probe (got $mode)" >&2
@@ -42,10 +43,9 @@ esac
 
 export NOEMA_HOME="$home_dir"
 export NOEMA_STATE_DIR="$state_dir"
-mkdir -p "$NOEMA_HOME" "$NOEMA_STATE_DIR"
 
 if [[ "$mode" == "probe" ]]; then
-  echo "noema-up: probe mode. This process serves /healthz and /v1/capabilities. It does not prove a model turn." >&2
+  echo "noema-up: probe mode. Local APIs and replay enabled. Model turns disabled." >&2
 fi
 
 exec env GOWORK=off go run ./cmd/noema -listen "$listen" -home "$NOEMA_HOME" -state-dir "$NOEMA_STATE_DIR"

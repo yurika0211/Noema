@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -124,19 +125,23 @@ func (s *Store) Append(sessionID string, env protocol.Envelope) (protocol.Envelo
 }
 
 func (s *Store) After(sessionID string, lastSeq int64) []protocol.Envelope {
+	events, _, _ := s.Snapshot(sessionID, lastSeq)
+	return events
+}
+
+// Snapshot holds one lock for the cursor and events, so replay_complete cannot
+// acknowledge an event which arrived after the snapshot. Frames are immutable.
+func (s *Store) Snapshot(sessionID string, lastSeq int64) ([]protocol.Envelope, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	log, err := s.stateLocked(sessionID)
 	if err != nil || log == nil {
-		return nil
+		return nil, 0, err
 	}
-	out := make([]protocol.Envelope, 0)
-	for _, ev := range log.events {
-		if ev.Seq > lastSeq {
-			out = append(out, ev)
-		}
-	}
-	return out
+	start := sort.Search(len(log.events), func(i int) bool { return log.events[i].Seq > lastSeq })
+	out := make([]protocol.Envelope, len(log.events)-start)
+	copy(out, log.events[start:])
+	return out, log.seq, nil
 }
 
 func (s *Store) ForRequest(sessionID, clientRequestID string) []protocol.Envelope {
@@ -379,7 +384,7 @@ func loadFile(log *sessionLog, path string) (int64, error) {
 		}
 		switch rec.Kind {
 		case recordEvent:
-			if rec.Event == nil {
+			if rec.Event == nil || rec.Event.Seq <= log.seq {
 				continue
 			}
 			log.events = append(log.events, *rec.Event)

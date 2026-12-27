@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,23 +37,32 @@ const (
 // fictional=true 必须原样保存，不得升格成现实事实。
 type Provenance struct {
 	Source      string `json:"source,omitempty"`
+	SourceID    string `json:"source_id,omitempty"`
+	Version     uint64 `json:"version,omitempty"`
+	Domain      string `json:"domain,omitempty"`
+	Claim       string `json:"claim,omitempty"`
 	Fictional   bool   `json:"fictional,omitempty"`
 	CharacterID string `json:"character_id,omitempty"`
 }
 
-// Record 是账本一行。字段名与 schema 一致，不额外发明生命周期字段。
+// Record 是一个主体对一个事件的当前版本。两个主体可共享事件 ID。
 type Record struct {
-	SubjectID  string         `json:"subject_id"`
-	Namespace  string         `json:"namespace"`
-	EventID    string         `json:"event_id"`
-	SessionID  string         `json:"session_id,omitempty"`
-	Seq        *int64         `json:"seq,omitempty"`
-	ActivityID string         `json:"activity_id,omitempty"`
-	IntentID   string         `json:"intent_id,omitempty"`
-	Kind       string         `json:"kind,omitempty"`
-	CreatedAt  time.Time      `json:"created_at"`
-	Provenance *Provenance    `json:"provenance,omitempty"`
-	Payload    map[string]any `json:"payload,omitempty"`
+	SubjectID         string         `json:"subject_id"`
+	Namespace         string         `json:"namespace"`
+	EventID           string         `json:"event_id"`
+	SessionID         string         `json:"session_id,omitempty"`
+	Seq               *int64         `json:"seq,omitempty"`
+	ActivityID        string         `json:"activity_id,omitempty"`
+	IntentID          string         `json:"intent_id,omitempty"`
+	Kind              string         `json:"kind,omitempty"`
+	CreatedAt         time.Time      `json:"created_at"`
+	Provenance        *Provenance    `json:"provenance,omitempty"`
+	Payload           map[string]any `json:"payload,omitempty"`
+	Revision          uint64         `json:"revision"`
+	ConsentGeneration uint64         `json:"consent_generation"`
+	Status            string         `json:"status"`
+	ValidFrom         time.Time      `json:"valid_from"`
+	ValidUntil        *time.Time     `json:"valid_until,omitempty"`
 }
 
 // Filter 约束列表。SubjectID 与 Namespace 必填，避免跨主体扫描。
@@ -60,26 +70,33 @@ type Filter struct {
 	SubjectID string
 	Namespace string
 	AfterSeq  *int64
+	Status    string
 	// Fictional 非空时只返回匹配的虚构标记。nil provenance 视为 fictional=false。
 	Fictional *bool
+	BeforeID  string
+	Limit     int
 }
 
 // Ledger 是 Noema 自己的双主体事件账本。
 // 文件在 NOEMA_STATE_DIR/estuary/events.jsonl，不写 Lucky HomeDir。
 // 同一 event_id 可以有两条记录（user / character），payload 按 subject_id 隔离。
 type Ledger struct {
-	mu       sync.Mutex
-	dir      string
-	path     string
-	file     *os.File
-	size     int64
-	records  []Record
-	closed   bool
-	writeErr error
+	mu        sync.Mutex
+	dir       string
+	path      string
+	file      *os.File
+	size      int64
+	records   []Record
+	positions map[recordKey]int
+	closed    bool
+	writeErr  error
 	// failAfter 让接下来第 N 次成功写入之后的下一次 Append 失败（N=0 表示下一次就失败）。
 	// 只给测试用，用来露出半截 chat_turn，不回滚已写入的行。
-	failAfter int
-	failArmed bool
+	failAfter      int
+	failArmed      bool
+	index          *Index
+	indexDirty     bool
+	nextTransition time.Time
 }
 
 // Open 打开或创建 stateDir 下的账本，并截掉无换行的崩溃残尾。
@@ -97,7 +114,7 @@ func Open(stateDir string) (*Ledger, error) {
 		return nil, fmt.Errorf("estuary: create ledger dir: %w", err)
 	}
 	path := filepath.Join(dir, "events.jsonl")
-	led := &Ledger{dir: abs, path: path}
+	led := &Ledger{dir: abs, path: path, positions: make(map[recordKey]int)}
 	if err := led.load(); err != nil {
 		return nil, err
 	}
@@ -143,7 +160,7 @@ func (l *Ledger) ArmFailAfter(n int) {
 	l.failArmed = true
 }
 
-// Append 追加一条记录。本切片只追加，没有删除或过期。
+// Append 仅允许新记录，不能绕过修订检查重写既有事件。
 func (l *Ledger) Append(rec Record) (Record, error) {
 	if l == nil {
 		return Record{}, fmt.Errorf("estuary: nil ledger")
@@ -153,8 +170,12 @@ func (l *Ledger) Append(rec Record) (Record, error) {
 	} else {
 		rec.CreatedAt = rec.CreatedAt.UTC()
 	}
+	rec = normalize(rec)
 	if err := validate(rec); err != nil {
 		return Record{}, err
+	}
+	if rec.Revision != 1 || rec.ConsentGeneration != 1 || (rec.Status != Active && rec.Status != Draft) {
+		return Record{}, errInvalid
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -167,6 +188,27 @@ func (l *Ledger) Append(rec Record) (Record, error) {
 	if l.file == nil {
 		return Record{}, fmt.Errorf("estuary: ledger file is not open")
 	}
+	if !rec.root() || (rec.Namespace == NamespaceMemory && rec.Status != Draft) {
+		return Record{}, errInvalid // 派生记录统一经 ProjectMemory 校验来源。
+	}
+	return l.appendLocked(rec)
+}
+
+func (l *Ledger) appendLocked(rec Record) (Record, error) {
+	if _, exists := l.positions[rec.key()]; exists {
+		return Record{}, errConflict
+	}
+	// 撤回后，迟到的另一视角也不能重新创建该事件。
+	other := SubjectUser
+	if rec.SubjectID == SubjectUser {
+		other = SubjectCharacter
+	}
+	if pos, ok := l.positions[recordKey{other, rec.EventID}]; ok {
+		peer := l.records[pos]
+		if peer.Namespace != rec.Namespace || peer.Status == Deleted || peer.SessionID != rec.SessionID || !rec.root() || !peer.root() {
+			return Record{}, errConflict
+		}
+	}
 	if l.failArmed {
 		if l.failAfter == 0 {
 			l.failArmed = false
@@ -177,6 +219,11 @@ func (l *Ledger) Append(rec Record) (Record, error) {
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return Record{}, fmt.Errorf("estuary: encode record: %w", err)
+	}
+	// 按落盘格式复制，隔离嵌套 payload 及调用方持有的指针。
+	var stored Record
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return Record{}, err
 	}
 	raw = append(raw, '\n')
 	if _, err := l.file.Write(raw); err != nil {
@@ -193,8 +240,9 @@ func (l *Ledger) Append(rec Record) (Record, error) {
 		return Record{}, l.writeErr
 	}
 	l.size += int64(len(raw))
-	l.records = append(l.records, cloneRecord(rec))
-	return cloneRecord(rec), nil
+	l.positions[stored.key()] = len(l.records)
+	l.records = append(l.records, stored)
+	return cloneRecord(stored), l.indexRecordLocked(stored)
 }
 
 // List 按 subject_id + namespace 返回该主体自己的记录，不包含其他主体的 payload。
@@ -202,19 +250,31 @@ func (l *Ledger) List(f Filter) ([]Record, error) {
 	if l == nil {
 		return nil, fmt.Errorf("estuary: nil ledger")
 	}
-	subject := strings.TrimSpace(f.SubjectID)
-	ns := strings.TrimSpace(f.Namespace)
-	if subject == "" || ns == "" {
-		return nil, fmt.Errorf("estuary: subject_id and namespace are required")
+	if !validScope(f.SubjectID, f.Namespace) || !validFilter(f.Status) {
+		return nil, errInvalid
 	}
-	if !validNamespace(ns) {
-		return nil, fmt.Errorf("estuary: invalid namespace %q", ns)
+	if f.Status == "" {
+		f.Status = Active
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	now := time.Now()
 	out := make([]Record, 0)
-	for _, rec := range l.records {
-		if rec.SubjectID != subject || rec.Namespace != ns {
+	end := len(l.records)
+	if f.BeforeID != "" {
+		pos, ok := l.positions[recordKey{f.SubjectID, f.BeforeID}]
+		if !ok || l.records[pos].Namespace != f.Namespace {
+			return nil, errMissing
+		}
+		end = pos
+	}
+	for i := end - 1; i >= 0; i-- {
+		rec := l.records[i]
+		if rec.SubjectID != f.SubjectID || rec.Namespace != f.Namespace {
+			continue
+		}
+		rec = rec.at(now)
+		if f.Status != "all" && f.Status != rec.Status {
 			continue
 		}
 		if f.AfterSeq != nil {
@@ -226,7 +286,11 @@ func (l *Ledger) List(f Filter) ([]Record, error) {
 			continue
 		}
 		out = append(out, cloneRecord(rec))
+		if f.Limit > 0 && len(out) == f.Limit {
+			break
+		}
 	}
+	slices.Reverse(out)
 	return out, nil
 }
 
@@ -242,11 +306,14 @@ func (l *Ledger) Get(eventID string) (map[string]Record, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := make(map[string]Record)
-	for _, rec := range l.records {
-		if rec.EventID != eventID {
-			continue
+	now := time.Now()
+	for _, subject := range []string{SubjectUser, SubjectCharacter} {
+		if pos, ok := l.positions[recordKey{subject, eventID}]; ok {
+			rec := l.records[pos].at(now)
+			if rec.Status == Active {
+				out[subject] = cloneRecord(rec)
+			}
 		}
-		out[rec.SubjectID] = cloneRecord(rec)
 	}
 	return out, nil
 }
@@ -302,11 +369,16 @@ func (l *Ledger) load() error {
 		}
 		var rec Record
 		if err := json.Unmarshal([]byte(text), &rec); err != nil {
-			continue
+			return fmt.Errorf("estuary: malformed record at offset %d", valid)
 		}
+		rec = normalize(rec)
 		if validate(rec) != nil {
-			continue
+			return fmt.Errorf("estuary: invalid record at offset %d", valid)
 		}
+		if _, exists := l.positions[rec.key()]; exists {
+			return fmt.Errorf("estuary: duplicate record at offset %d", valid)
+		}
+		l.positions[rec.key()] = len(records)
 		records = append(records, rec)
 	}
 	if valid < info.Size() {
@@ -316,18 +388,12 @@ func (l *Ledger) load() error {
 	}
 	l.size = valid
 	l.records = records
-	return nil
+	return l.checkSources()
 }
 
 func validate(rec Record) error {
-	if strings.TrimSpace(rec.SubjectID) == "" {
-		return fmt.Errorf("estuary: subject_id is required")
-	}
-	if !validNamespace(rec.Namespace) {
-		return fmt.Errorf("estuary: invalid namespace %q", rec.Namespace)
-	}
-	if strings.TrimSpace(rec.EventID) == "" {
-		return fmt.Errorf("estuary: event_id is required")
+	if !validScope(rec.SubjectID, rec.Namespace) || rec.EventID == "" || strings.TrimSpace(rec.EventID) != rec.EventID {
+		return errInvalid
 	}
 	if rec.CreatedAt.IsZero() {
 		return fmt.Errorf("estuary: created_at is required")
@@ -335,10 +401,7 @@ func validate(rec Record) error {
 	if rec.Seq != nil && *rec.Seq < 0 {
 		return fmt.Errorf("estuary: seq must be >= 0")
 	}
-	if rec.Provenance != nil && rec.Provenance.Source != "" && !validSource(rec.Provenance.Source) {
-		return fmt.Errorf("estuary: invalid provenance.source %q", rec.Provenance.Source)
-	}
-	return nil
+	return validateLifecycle(rec)
 }
 
 func validNamespace(ns string) bool {
@@ -373,11 +436,12 @@ func cloneRecord(rec Record) Record {
 		prov := *rec.Provenance
 		out.Provenance = &prov
 	}
+	if rec.ValidUntil != nil {
+		t := *rec.ValidUntil
+		out.ValidUntil = &t
+	}
 	if rec.Payload != nil {
-		out.Payload = make(map[string]any, len(rec.Payload))
-		for k, v := range rec.Payload {
-			out.Payload[k] = v
-		}
+		out.Payload = cloneJSON(rec.Payload).(map[string]any)
 	}
 	return out
 }

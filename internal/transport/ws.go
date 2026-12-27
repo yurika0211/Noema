@@ -27,15 +27,8 @@ const maxFrameBytes = 8_000_000
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
-	CheckOrigin: func(r *http.Request) bool {
-		origin := strings.TrimSpace(r.Header.Get("Origin"))
-		if origin == "" {
-			return true
-		}
-		return strings.HasPrefix(origin, "http://127.0.0.1") ||
-			strings.HasPrefix(origin, "http://localhost") ||
-			strings.HasPrefix(origin, "http://10.0.2.2")
-	},
+	CheckOrigin:     browserOrigin,
+	Subprotocols:    []string{protocol.Version},
 }
 
 type Server struct {
@@ -46,6 +39,10 @@ type Server struct {
 	Log         *eventlog.Store
 	Ledger      *estuary.Ledger
 	Observe     *observe.Logger
+	Activity    http.Handler
+	Decisions   http.Handler
+	OnChat      func(eventID string, at time.Time) error
+	Probe       bool
 
 	mu      sync.Mutex
 	httpSrv *http.Server
@@ -100,6 +97,15 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/v1/capabilities", s.handleCapabilities)
 	mux.HandleFunc("/v1/ws", s.handleWS)
+	if s.Ledger != nil {
+		mux.Handle("/v1/inspector/", http.StripPrefix("/v1/inspector", estuary.Inspector(s.Ledger)))
+	}
+	if s.Activity != nil {
+		mux.Handle("/v1/activity/", http.StripPrefix("/v1/activity", s.Activity))
+	}
+	if s.Decisions != nil {
+		mux.Handle("/v1/decisions/", http.StripPrefix("/v1/decisions", s.Decisions))
+	}
 	mux.Handle("/", noemaweb.Handler())
 	return mux
 }
@@ -154,17 +160,8 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized: NOEMA_BIND_KEY is not configured", http.StatusUnauthorized)
 			return
 		}
-		got := strings.TrimSpace(r.Header.Get("Authorization"))
-		if strings.HasPrefix(got, "Bearer ") {
-			got = strings.TrimSpace(strings.TrimPrefix(got, "Bearer "))
-		}
-		if got == "" {
-			got = strings.TrimSpace(r.Header.Get("X-API-Key"))
-		}
-		// 浏览器 WebSocket 不能设 Authorization。只接受 access_token 查询参数。
-		if got == "" {
-			got = strings.TrimSpace(r.URL.Query().Get("access_token"))
-		}
+		w.Header().Set("Cache-Control", "no-store")
+		got := bindCredential(r)
 		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -268,6 +265,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			})
 			_ = writeJSON(conn, out)
 		case protocol.TypeChat:
+			if s.Probe {
+				_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, SessionID: sessionID, ClientRequestID: env.ClientRequestID, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "probe mode: model turns disabled"})})
+				continue
+			}
 			stopTurn()
 			turnCtx, turnCancel := context.WithCancel(r.Context())
 			mu.Lock()
@@ -299,9 +300,19 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 // replay_complete 是控制帧，不落盘也不占 seq：重连不该改写事件日志。
 func (s *Server) replay(conn *wsConn, sessionID string, env protocol.Envelope) {
 	var body protocol.ReplayPayload
-	_ = json.Unmarshal(env.Payload, &body)
-	for _, ev := range s.Log.After(sessionID, body.LastSeq) {
-		_ = writeJSON(conn, ev)
+	if len(env.Payload) > 0 && json.Unmarshal(env.Payload, &body) != nil || body.LastSeq < 0 {
+		_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "invalid replay cursor"})})
+		return
+	}
+	events, cursor, err := s.Log.Snapshot(sessionID, body.LastSeq)
+	if err != nil {
+		_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "event log unavailable"})})
+		return
+	}
+	for _, ev := range events {
+		if writeJSON(conn, ev) != nil {
+			return
+		}
 	}
 	_ = writeJSON(conn, protocol.Envelope{
 		Protocol:    protocol.Version,
@@ -309,7 +320,7 @@ func (s *Server) replay(conn *wsConn, sessionID string, env protocol.Envelope) {
 		SessionID:   sessionID,
 		CharacterID: s.CharacterID,
 		CreatedAt:   time.Now().UTC(),
-		Payload:     eventlog.MustPayload(map[string]int64{"last_seq": s.Log.LastSeq(sessionID)}),
+		Payload:     eventlog.MustPayload(map[string]int64{"last_seq": cursor}),
 	})
 }
 
@@ -401,7 +412,7 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 			s.Observe.Finish(turn, status, class)
 			return
 		case ev, ok := <-events:
-			if !ok {
+			if !ok || ctx.Err() != nil {
 				s.Observe.Finish(turn, status, class)
 				return
 			}
@@ -448,6 +459,11 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 					})
 					s.Observe.Finish(turn, "error", class)
 					return
+				}
+				// Only completed, durably recorded turns affect local preferences.
+				// This optional projection must not retry or invalidate a chat.
+				if s.OnChat != nil && s.OnChat(stored.EventID, stored.CreatedAt) != nil {
+					class = "decision_observe"
 				}
 				if err := writeJSON(conn, stored); err != nil {
 					s.Observe.Finish(turn, status, class)

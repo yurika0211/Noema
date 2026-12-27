@@ -70,10 +70,12 @@ func AppendChatTurn(led *Ledger, in ChatTurnInput) ([]Record, error) {
 	}
 	written := make([]Record, 0, 2)
 	stored, err := led.Append(user)
-	if err != nil {
-		return nil, err
+	if stored.EventID != "" {
+		written = append(written, stored)
 	}
-	written = append(written, stored)
+	if err != nil {
+		return written, err
+	}
 
 	assistant := strings.TrimSpace(in.AssistantText)
 	if assistant == "" {
@@ -101,11 +103,10 @@ func AppendChatTurn(led *Ledger, in ChatTurnInput) ([]Record, error) {
 		character.Payload["run_id"] = env.RunID
 	}
 	stored, err = led.Append(character)
-	if err != nil {
-		return written, err
+	if stored.EventID != "" {
+		written = append(written, stored)
 	}
-	written = append(written, stored)
-	return written, nil
+	return written, err
 }
 
 // UserText 从 chat 请求 payload 取出用户消息。解析失败返回空串。

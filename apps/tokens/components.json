@@ -1,0 +1,13 @@
+{
+  "controls": {
+    "button": "accent",
+    "field": "paper",
+    "card": "paper",
+    "danger": "stop",
+    "border": "line"
+  },
+  "fonts": {
+    "serif": "\"Iowan Old Style\",\"Palatino Linotype\",\"Songti SC\",\"Noto Serif SC\",serif",
+    "ui": "ui-sans-serif,system-ui,sans-serif"
+  }
+}

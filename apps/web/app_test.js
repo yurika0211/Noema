@@ -3,15 +3,16 @@ const fs = require("fs");
 const vm = require("vm");
 
 const html = fs.readFileSync(__dirname + "/index.html", "utf8");
+const tokens = fs.readFileSync(__dirname + "/tokens.css", "utf8");
 const src = fs.readFileSync(__dirname + "/app.js", "utf8");
 
 assert.match(html, /灯織/);
 assert.match(html, /不会写入记忆/);
 assert.match(html, /ws:\/\/127\.0\.0\.1:8787\/v1\/ws/);
-assert.match(html, /--noema-bg:#f4f1ea/);
-assert.match(html, /--noema-ink:#1c1a16/);
-assert.match(html, /--noema-accent:#355e4b/);
-assert.match(html, /noema_bg \/ noema_ink \/ noema_accent/);
+assert.match(tokens, /--noema-bg:#f4f1ea/);
+assert.match(tokens, /--noema-ink:#1c1a16/);
+assert.match(tokens, /--noema-accent:#355e4b/);
+assert.match(html, /href="\/tokens.css"/);
 assert.doesNotMatch(html, /var\(--bg\)|var\(--ink\)|var\(--leaf\)/);
 assert.doesNotMatch(src, /lh serve|localhost:8787\/api/);
 
@@ -62,7 +63,8 @@ const nodes = {
 let opened = null;
 class FakeSocket {
   static OPEN = 1;
-  constructor(url) {
+  constructor(url, protocols) {
+    this.protocols = protocols;
     this.url = url;
     this.readyState = 1;
     this.sent = [];
@@ -109,7 +111,7 @@ const sandbox = {
   },
   WebSocket: FakeSocket,
   crypto: { randomUUID: () => "req-web-1" },
-  URL,
+  URL, TextEncoder, btoa,
   console,
 };
 vm.createContext(sandbox);
@@ -118,7 +120,10 @@ vm.runInContext(src, sandbox);
 assert.equal(typeof listeners["connect:click"], "function");
 listeners["connect:click"]();
 const openedURL = String(opened.url);
-assert.ok(openedURL.includes("access_token=dev-loopback-key"));
+assert.doesNotMatch(openedURL, /access_token|dev-loopback-key/);
+assert.equal(opened.protocols[0], "noema.v1");
+assert.equal(opened.protocols[1], "noema.bind." + Buffer.from("dev-loopback-key").toString("base64url"));
+assert.doesNotMatch(JSON.stringify(store), /dev-loopback-key/);
 assert.ok(openedURL.includes("/v1/ws"));
 
 opened.handlers.open();
@@ -172,3 +177,29 @@ assert.equal(again.lastSeq, 3);
 assert.doesNotMatch(JSON.stringify(opened.sent), /memory|remember/i);
 
 console.log("web sample ok");
+
+
+// A stale socket must not overwrite the new session or deliver delayed errors.
+const old = opened;
+listeners["connect:click"]();
+opened.handlers.open();
+assert.equal(opened.sent[0].payload.last_seq, 3);
+old.handlers.message({data:JSON.stringify({type:"hello",session_id:"other"})});
+old.handlers.error();
+assert.equal(JSON.parse(store["noema.web.sample.v1"]).sessionId,"sess-web");
+assert.equal(note.textContent,"");
+for (const [type,text] of [["content","新"],["done","新回复"]]) {
+  opened.handlers.message({data:JSON.stringify({type,payload:{text}})});
+}
+assert.equal(nodes["#log"].lastElementChild.querySelector(".body").textContent,"新回复");
+nodes["#draft"].value = "again";
+listeners["form:submit"]({preventDefault(){}});
+opened.handlers.message({data:JSON.stringify({type:"error",payload:{error:"failed"}})});
+assert.equal(buttons.send.hidden,false);
+assert.equal(buttons.stop.hidden,true);
+assert.equal(note.textContent,"failed");
+nodes["#ws"].value += "?access_token=leak";
+const live = opened;
+listeners["connect:click"]();
+assert.equal(opened,live);
+assert.doesNotMatch(JSON.stringify(store), /leak/);

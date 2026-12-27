@@ -14,14 +14,20 @@ const stage = document.querySelector("#stage");
 const workEl = document.querySelector("#work");
 const workBody = document.querySelector("#work-body");
 
-const saved = JSON.parse(localStorage.getItem(STORE) || "{}");
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch {}
+// Older samples could persist a credential or a URL containing one.
+if (saved.key || /[?#@]/.test(saved.ws || "")) {
+  localStorage.removeItem(STORE);
+  saved = {};
+}
 if (saved.ws) {
   wsInput.value = saved.ws;
 } else if (typeof location !== "undefined" && location.host) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   wsInput.value = proto + "//" + location.host + "/v1/ws";
 }
-if (saved.key) keyInput.value = saved.key;
+
 
 let socket = null;
 let sessionId = saved.sessionId || "";
@@ -29,7 +35,8 @@ let lastSeq = Number(saved.lastSeq || 0);
 let requestId = "";
 let runId = "";
 let running = false;
-const seen = new Set(saved.seen || []);
+const seen = new Set(Array.isArray(saved.seen) ? saved.seen.slice(-400) : []);
+let endpoint = wsInput.value;
 
 function rememberFrame(env) {
   if (typeof sessionStorage === "undefined") return;
@@ -46,14 +53,14 @@ function rememberFrame(env) {
     created_at: env.created_at || "",
     session_id: env.session_id || "",
     payload_keys: keys,
-    payload_bytes: JSON.stringify(payload).length,
+    payload_bytes: new TextEncoder().encode(JSON.stringify(payload)).byteLength,
   });
   sessionStorage.setItem(FRAMES, JSON.stringify(list.slice(-400)));
 }
 
 function persist() {
   localStorage.setItem(STORE, JSON.stringify({
-    ws: wsInput.value.trim(),
+    ws: endpoint,
     sessionId,
     lastSeq,
     seen: [...seen].slice(-400),
@@ -114,12 +121,33 @@ function appendAssistant(text, id) {
   }
 }
 
-function wsURL() {
-  const raw = wsInput.value.trim() || "ws://127.0.0.1:8787/v1/ws";
-  const base = raw.includes("/v1/ws") ? raw : raw.replace(/\/$/, "") + "/v1/ws";
-  if (!sessionId) return base;
-  const sep = base.includes("?") ? "&" : "?";
-  return base + sep + "session=" + encodeURIComponent(sessionId);
+function connectionURL() {
+  const url = new URL(wsInput.value.trim());
+  if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password ||
+      url.hash || url.search || !["/", "/v1/ws"].includes(url.pathname)) {
+    throw new Error("请输入无参数的 WebSocket 地址");
+  }
+  url.pathname = "/v1/ws";
+  return url;
+}
+
+function bindProtocol(key) {
+  const bytes = new TextEncoder().encode(key);
+  if (!bytes.length || bytes.length > 4096) throw new Error("请核对密钥");
+  const encoded = btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return "noema.bind." + encoded;
+}
+
+function finishTurn() {
+  running = false;
+  requestId = "";
+  runId = "";
+  showWork(false);
+  stopBtn.hidden = true;
+  sendBtn.hidden = false;
+  const last = logEl.lastElementChild;
+  if (last) last.dataset.closed = "1";
 }
 
 function send(obj) {
@@ -131,30 +159,44 @@ function send(obj) {
 function connect() {
   setNote("");
   const previous = socket;
-  const key = keyInput.value.trim();
-  const url = new URL(wsURL());
-  if (key) url.searchParams.set("access_token", key);
+  let url, mine;
+  try {
+    url = connectionURL();
+    const same = url.href === endpoint;
+    if (same && sessionId) url.searchParams.set("session", sessionId);
+    mine = new WebSocket(url, [PROTOCOL, bindProtocol(keyInput.value.trim())]);
+    if (!same) {
+      endpoint = url.href;
+      sessionId = "";
+      lastSeq = 0;
+      seen.clear();
+      logEl.replaceChildren();
+      if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(FRAMES);
+    }
+  } catch {
+    setNote("请核对密钥和 WebSocket 地址，地址不能含参数。", true);
+    return;
+  }
+  socket = mine;
+  if (previous) previous.close();
+  finishTurn();
   persist();
   setStatus("连接中");
-  socket = new WebSocket(url);
-  if (previous && previous !== socket) previous.close();
   socket.addEventListener("open", () => {
+    if (mine !== socket) return;
     setStatus(sessionId ? "已连接 · " + sessionId : "已连接");
-    if (lastSeq > 0 || sessionId) {
-      send({ protocol: PROTOCOL, type: "replay", session_id: sessionId || undefined, payload: { last_seq: lastSeq } });
+    if (sessionId) {
+      send({ protocol: PROTOCOL, type: "replay", session_id: sessionId, payload: { last_seq: lastSeq } });
     }
   });
-  socket.addEventListener("message", (ev) => onFrame(ev.data));
-  const mine = socket;
+  socket.addEventListener("message", (ev) => { if (socket === mine) onFrame(ev.data); });
   socket.addEventListener("close", () => {
     if (socket !== mine) return;
     setStatus("已断开");
-    running = false;
-    showWork(false);
-    stopBtn.hidden = true;
-    sendBtn.hidden = false;
+    finishTurn();
   });
   socket.addEventListener("error", () => {
+    if (mine !== socket) return;
     setNote("连不上。展开底部连接，核对地址和密钥。", true);
   });
 }
@@ -162,9 +204,11 @@ function connect() {
 function onFrame(raw) {
   let env;
   try { env = JSON.parse(raw); } catch { setNote("无法解析的帧", true); return; }
+  if (!env || typeof env !== "object") return;
   rememberFrame(env);
   if (env.event_id && seen.has(env.event_id)) return;
   if (env.event_id) seen.add(env.event_id);
+  if (seen.size > 400) seen.delete(seen.values().next().value);
   if (typeof env.seq === "number" && env.seq > lastSeq) lastSeq = env.seq;
   if (env.session_id) sessionId = env.session_id;
   if (env.run_id) {
@@ -184,25 +228,24 @@ function onFrame(raw) {
     appendAssistant(text, env.event_id);
   }
   if (env.type === "done") {
-    if (text) appendAssistant(text, env.event_id);
     const last = logEl.lastElementChild;
-    if (last) last.dataset.closed = "1";
-    running = false;
-    showWork(false);
-    stopBtn.hidden = true;
-    sendBtn.hidden = false;
+    const body = last && !last.dataset.closed && last.classList.contains("assistant") && last.querySelector(".body");
+    if (text && body && text.startsWith(body.textContent)) body.textContent = text;
+    else if (text) appendAssistant(text, env.event_id);
+    finishTurn();
   }
   if (env.type === "cancelled") {
-    const last = logEl.lastElementChild;
-    if (last) last.dataset.closed = "1";
-    running = false;
-    showWork(false);
-    stopBtn.hidden = true;
-    sendBtn.hidden = false;
+    finishTurn();
     setNote("已取消");
   }
-  if (env.type === "error") setNote(text || "error", true);
-  if (env.type === "replay_complete") setStatus("已重放 · " + (sessionId || ""));
+  if (env.type === "error") {
+    finishTurn();
+    setNote(text || "error", true);
+  }
+  if (env.type === "replay_complete") {
+    if (!requestId) finishTurn();
+    setStatus("已重放 · " + (sessionId || ""));
+  }
 }
 
 document.querySelector("#connect").addEventListener("click", connect);
@@ -210,7 +253,8 @@ document.querySelector("#form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const message = draftEl.value.trim();
   if (!message || running) return;
-  requestId = crypto.randomUUID();
+  requestId = crypto.randomUUID ? crypto.randomUUID()
+    : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
   const ok = send({
     protocol: PROTOCOL,
     type: "chat",
@@ -249,8 +293,6 @@ function setMode(gal) {
 document.querySelector("#mode-chat").addEventListener("click", () => setMode(false));
 document.querySelector("#mode-gal").addEventListener("click", () => setMode(true));
 
-if (sessionId && keyInput.value.trim()) {
-  connect();
-} else if (sessionId) {
+if (sessionId) {
   setStatus("已记住 session " + sessionId + " · 点连接后续上");
 }

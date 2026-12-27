@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,5 +48,30 @@ func TestListenRequiresBindKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "NOEMA_BIND_KEY") {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestRefuseAliasedHomeBeforeBootstrap(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Skip(err)
+	}
+	if err := ensureStateDirOutsideHome(filepath.Join(alias, "new", "state"), home); err == nil {
+		t.Fatal("accepted aliased state")
+	}
+	if err := ensureStateDirOutsideHome(filepath.Join(home, "child"), alias); err == nil {
+		t.Fatal("accepted aliased home")
+	}
+	forbidden := filepath.Join(root, ".luckyagent", "test")
+	if err := run([]string{"-home", forbidden, "-capabilities"}); err == nil {
+		t.Fatal("accepted default profile")
+	}
+	if _, err := os.Stat(forbidden); !os.IsNotExist(err) {
+		t.Fatal("created default profile")
 	}
 }

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yurika0211/Noema/schemas/estuary-event.schema.json",
-  "title": "Noema Estuary 事件契约（M0 基线）",
-  "description": "M0 只先固定字段名与语义，不引入第三个服务。Noema 自己仍然是事件的产生方与本地权威；Estuary 只消费同构事件。subject_id 区分双主体，namespace 区分记忆/事件/活动域。",
+  "title": "Noema Estuary 事件契约",
+  "description": "生命周期字段对旧账本可选。Noema 自己仍然是事件的产生方与本地权威；Estuary 只消费同构事件。subject_id 区分双主体，namespace 区分记忆/事件/活动域。",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,7 +14,7 @@
   "properties": {
     "subject_id": {
       "type": "string",
-      "minLength": 1,
+      "enum": ["user", "character"],
       "description": "事件主体。双主体记忆里两个角色各有一个稳定 id，不共用 conversation id。"
     },
     "namespace": {
@@ -53,6 +53,22 @@
       "format": "date-time",
       "description": "UTC 时间。"
     },
+    "revision": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "当前主体记录版本，纠正、过期或删除都会递增。"
+    },
+    "consent_generation": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "隐私撤回递增。投影必须与来源保持一致。"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["active", "pending", "expired", "superseded", "draft", "deleted"]
+    },
+    "valid_from": { "type": "string", "format": "date-time" },
+    "valid_until": { "type": "string", "format": "date-time" },
     "provenance": {
       "type": "object",
       "additionalProperties": false,
@@ -62,6 +78,17 @@
           "type": "string",
           "enum": ["user", "character", "engine", "system"]
         },
+        "source_id": { "type": "string", "minLength": 1 },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "同一主体下来源事件的 revision。"
+        },
+        "domain": {
+          "type": "string",
+          "enum": ["real_interaction", "fictional_scene", "character_canon"]
+        },
+        "claim": { "type": "string", "enum": ["fact", "inference"] },
         "fictional": {
           "type": "boolean",
           "description": "true 表示角色虚构经历，不得当作现实事实检索。"
