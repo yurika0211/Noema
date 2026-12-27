@@ -181,7 +181,7 @@ go build -mod=readonly -o /tmp/noema ./cmd/noema
 4. 这条 session 的状态日志：`content` #1–#15，随后 `cancelled` #16，`done_count=0`。几秒后仍没有事后 `done`。
 5. 飞行模式断开再点「连接」：同一 session，日志仍是 1 个 run、16 条事件，没有新回合。
 
-**还没跑**：重启 `cmd/noema` 后再连同一 session（`seq` 跨进程）。记忆、关系、写工具。
+**后续回归**：使用本机构造的 OpenAI 兼容端点，真实二进制跨进程重连同一 session，通过了序号延续、双主体账本与本地偏好联动。运行 `node scripts/verify-restart.cjs` 复现。真实模型跨重启、模型记忆与关系、写工具仍未验证。
 
 `internal/transport` 的 `TestRestartReplayAndIdempotentReconnect` 用 stub engine 走真实 TCP + 真实落盘，覆盖发送、`seq` 落盘、重启续接、重放与幂等。那条测试的 `cancel` 发在 `done` 之后。进行中取消的证据是上面第 5 条。
 

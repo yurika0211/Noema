@@ -31,6 +31,8 @@ node scripts/check-noema-tokens.mjs
 go test -run '^$' -bench ReplayTail -benchmem ./internal/eventlog
 ```
 
+Linux 和 Node 22 下，构建后运行 `node scripts/verify-restart.cjs`。脚本使用临时 HomeDir、随机密钥和回环 HTTP 合成端点，启动两次实际二进制，经过 SDK 流式回合、重启与重放，检查序号、双主体归属和事件联动。不会访问真实模型。
+
 Linux 有 Node 22、可由 Node 加载的 Playwright 和 Chromium 时，运行 `node scripts/smoke.cjs`。它使用独立临时状态和随机连接密钥，调用 `scripts/noema-up.sh` 的 probe 模式，从窄屏浏览器检查重连、诊断、主体切换、索引、约定和原创故事。然后通过同一进程的 HTTP API 读一章、暂停，重启为 `bin/noema` 后继续，检查提醒没有重复。旧事件和短文均为合成样本。计时基准只度量指定函数，不外推到模型、磁盘或网络时延。
 
 ## 数据与访问范围
