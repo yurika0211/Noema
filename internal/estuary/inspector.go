@@ -1,6 +1,7 @@
 package estuary
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,15 +35,22 @@ func Inspector(l *Ledger) http.Handler {
 		}
 		writeResult(w, page{Records: rows, Next: before}, err)
 	})
-	mux.HandleFunc("POST /recall", jsonPost(func(in recallRequest) (any, error) {
+	mux.HandleFunc("POST /search", jsonPost(func(ctx context.Context, in recallRequest) (any, error) {
+		if in.Namespace != NamespaceEvent {
+			return nil, errInvalid
+		}
+		hits, err := l.Search(ctx, in.SubjectID, in.Query)
+		return map[string][]Hit{"hits": hits}, err
+	}))
+	mux.HandleFunc("POST /recall", jsonPost(func(_ context.Context, in recallRequest) (any, error) {
 		rows, err := l.Recall(in.SubjectID, in.Namespace, in.Query)
 		return page{Records: rows}, err
 	}))
-	mux.HandleFunc("POST /project", jsonPost(func(in Projection) (any, error) {
+	mux.HandleFunc("POST /project", jsonPost(func(_ context.Context, in Projection) (any, error) {
 		r, err := l.ProjectMemory(in)
 		return map[string]Record{"record": r}, err
 	}))
-	mux.HandleFunc("POST /revise", jsonPost(func(in RevisionRequest) (any, error) {
+	mux.HandleFunc("POST /revise", jsonPost(func(_ context.Context, in RevisionRequest) (any, error) {
 		r, err := l.Revise(in)
 		return map[string]Record{"record": r}, err
 	}))
@@ -68,7 +76,7 @@ type recallRequest struct {
 	Query     string `json:"query"`
 }
 
-func jsonPost[T any](run func(T) (any, error)) http.HandlerFunc {
+func jsonPost[T any](run func(context.Context, T) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != "application/json" {
@@ -82,7 +90,7 @@ func jsonPost[T any](run func(T) (any, error)) http.HandlerFunc {
 			writeResult(w, nil, errInvalid)
 			return
 		}
-		out, err := run(req)
+		out, err := run(r.Context(), req)
 		writeResult(w, out, err)
 	}
 }

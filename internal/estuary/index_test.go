@@ -19,7 +19,9 @@ func TestSubjectIndexIsolationRestartAndFictional(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	led.AttachIndex(idx)
+	if err := led.AttachIndex(idx); err != nil {
+		t.Fatal(err)
+	}
 
 	env := protocol.Envelope{
 		Type:        protocol.TypeDone,
@@ -102,7 +104,9 @@ func TestSubjectIndexIsolationRestartAndFictional(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer again.Close()
-	reopened.AttachIndex(again)
+	if err := reopened.AttachIndex(again); err != nil {
+		t.Fatal(err)
+	}
 	userHits, err = reopened.Search(ctx, SubjectUser, "青柠汽水")
 	if err != nil {
 		t.Fatal(err)

@@ -254,6 +254,9 @@ func TestRejectAttributionForgeryAndAliasedPayload(t *testing.T) {
 	if _, err := l.Append(Record{SubjectID: SubjectUser, Namespace: NamespaceEvent, EventID: "bad-role", Payload: map[string]any{"role": "assistant"}}); err == nil {
 		t.Fatal("forged role")
 	}
+	if _, err := l.Append(Record{SubjectID: SubjectUser, Namespace: NamespaceMemory, EventID: "claim", Provenance: &Provenance{Source: SubjectUser}, Payload: map[string]any{"text": "未经投影的承诺"}}); err == nil {
+		t.Fatal("memory bypassed source validation")
+	}
 	nested := map[string]any{"value": "original"}
 	stored, err := l.Append(Record{SubjectID: SubjectUser, Namespace: NamespaceEvent, EventID: "legacy", Payload: map[string]any{"text": "无来源", "tags": []any{nested}}})
 	if err != nil {
