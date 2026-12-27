@@ -1,0 +1,116 @@
+"use strict";
+
+// No framework or browser storage. Exercise the actual page script in a
+// minimal DOM. With a fresh test server the same interactions hit real HTTP.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const html = fs.readFileSync(__dirname + "/activity.html", "utf8");
+const src = fs.readFileSync(__dirname + "/activity.js", "utf8");
+assert.match(html, /href="\/tokens\.css"/);
+assert.doesNotMatch(src, /innerHTML|outerHTML|localStorage|sessionStorage|access_token|insertAdjacentHTML/);
+const server = process.argv[2];
+if (server) assert.match(server, /^http:\/\/127\.0\.0\.1:\d+$/);
+
+class Element {
+  constructor(tag) {
+    this.tag = tag;
+    this.children = [];
+    this.value = "";
+    this.files = [];
+    this.hidden = false;
+    this.isConnected = true;
+  }
+  appendChild(node) { this.children.push(node); }
+  replaceChildren() { this.children = []; }
+  all() { return [this, ...this.children.flatMap((child) => child.all())]; }
+}
+const dom = Object.fromEntries(Array.from(html.matchAll(/id="([^"]+)"/g), ([, id]) => [id, new Element(id)]));
+let hide;
+const calls = [];
+const fixture = { revision: 0, steps: 0, works: [] };
+const secret = "activity-test-only";
+const sandbox = {
+  document: { getElementById: (id) => dom[id], createElement: (tag) => new Element(tag) },
+  window: { addEventListener(type, fn) { if (type === "pagehide") hide = fn; } },
+  AbortController, TextEncoder, btoa,
+  async fetch(url, opts) {
+    calls.push([url, opts]);
+    if (server) return fetch(server + url, opts);
+    return { ok: true, json: async () => fixture };
+  },
+};
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox);
+const control = (label) => {
+  const node = dom.works.all().find((n) => n.textContent?.startsWith(label));
+  assert.ok(node, label);
+  return node.tag === "label" ? node.children[0] : node;
+};
+const last = () => JSON.parse(calls.at(-1)[1].body);
+async function run() {
+  dom.key.value = secret;
+  await dom.connect.onclick();
+  assert.equal(dom.key.value, "");
+  assert.equal(dom.shelf.hidden, false);
+  dom.title.value = "<img src=x onerror=alert(1)>";
+  dom.topic.value = "天文";
+  const book = { id: "book-1", kind: "reading", title: dom.title.value, status: "candidate" };
+  fixture.works.push(book);
+  fixture.revision++;
+  await dom.candidate.onclick();
+  assert.equal(last().revision, 0);
+  assert.equal(control("<img").tag, "h2");
+  book.status = "requested";
+  fixture.revision++;
+  await dom.discover.onclick();
+  control("来源与版本").value = "原创测试";
+  control("资料类别").value = "fiction";
+  control("文件类型").value = "txt";
+  control("粘贴文字").value = "星星\n---\n深空";
+  await control("提供并校验").onclick();
+  assert.equal(calls.length, 3, "consent required");
+  control("我有使用权").checked = true;
+  book.status = "ready";
+  fixture.revision++;
+  await control("提供并校验").onclick();
+  assert.equal(last().authorized, true);
+  assert.equal(Buffer.from(last().data, "base64").toString(), "星星\n\f\n深空");
+  book.entries = [{ quote: "星星", event_id: "fixture" }];
+  fixture.revision++;
+  await control("读下一章").onclick();
+  assert.equal(last().action, "step");
+  assert.equal(control("星星").tag, "blockquote");
+  assert.ok(!dom.works.all().some((n) => n.textContent?.includes("深空")));
+  if (server) {
+    await control("暂停").onclick();
+    await dom.refresh.onclick();
+    await control("恢复").onclick();
+    await control("读下一章").onclick();
+    assert.equal(control("深空").tag, "blockquote");
+    await dom.story.onclick();
+    for (let i = 0; i < 3; i++) await control("进入下一幕").onclick();
+    assert.ok(control("两页纸之间"));
+    control("你的看法").value = "我喜欢另一段。";
+    await control("保存我的看法").onclick();
+    assert.ok(control("你 · 我喜欢另一段"));
+    control("你的评分").value = "8";
+    await control("生成 Bangumi 本地草稿").onclick();
+    assert.ok(control("Bangumi 本地草稿"));
+  }
+  for (const [url, opts] of calls) {
+    assert.equal(url, "/v1/activity/");
+    assert.equal(opts.headers.Authorization, "Bearer " + secret);
+    assert.equal(opts.cache, "no-store");
+    assert.equal(opts.redirect, "error");
+    assert.ok(!opts.body?.includes(secret));
+  }
+  hide();
+  assert.equal(dom.works.children.length, 0);
+  assert.equal(dom.shelf.hidden, true);
+  const count = calls.length;
+  await dom.refresh.onclick();
+  assert.equal(calls.length, count, "lock must discard key");
+  console.log("activity UI ok", server ? "local HTTP" : "fixture", count, "requests");
+}
+run().catch((err) => { console.error(err); process.exitCode = 1; });

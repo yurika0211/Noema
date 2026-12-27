@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>灯織 · 作品手记</title>
+<link rel="stylesheet" href="/tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--noema-ink);background:var(--noema-bg);font:16px/1.65 var(--font-serif)}
+main{max-width:var(--measure);margin:auto;padding:var(--space-page)}
+header,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-tight)}
+header{justify-content:space-between}
+h1,h2,h3,p{margin:.45em 0}
+h1{font-size:1.65rem;font-weight:500;letter-spacing:.06em} h2{font-size:1.18rem}
+a,summary{color:var(--noema-accent)}
+section,article{margin-block:var(--space-block);padding:var(--space-block);background:var(--paper);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+section article{background:transparent;margin:0;padding:12px 0;border:0;border-top:1px solid var(--line);border-radius:0}
+label,small,#status,button,input,textarea,select{font:14px/1.6 var(--font-ui)}
+label,small{display:block;margin-block:var(--space-tight)}
+input,textarea,select,button{max-width:100%;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit}
+input:not([type=checkbox]),textarea{width:100%}
+button,summary{cursor:pointer}
+button{background:var(--noema-accent);color:var(--paper);border-color:transparent}
+button:disabled{opacity:.6;cursor:wait}
+button.secondary{background:var(--you);color:var(--noema-ink)}
+blockquote{margin:10px 0;border-left:3px solid var(--noema-accent);padding:6px 14px;background:var(--noema-bg);white-space:pre-wrap}
+.help,#status.error{color:var(--stop)}
+#status{min-height:1.6em}
+details{margin:.65em 0}
+</style>
+<script defer src="/activity.js"></script>
+</head>
+<body>
+<main>
+  <header><h1>作品手记</h1><a href="/">回到对话</a></header>
+  <p>一起读一本书，或走完一段原创故事。每次只推进一章或一幕，进度保存在本机服务端。</p>
+  <section id="gate">
+    <label>连接密钥<input id="key" type="password" autocomplete="off" placeholder="NOEMA_BIND_KEY"></label>
+    <button id="connect" type="button">打开手记</button>
+  </section>
+  <p id="status" role="status" aria-live="polite"></p>
+  <div id="shelf" hidden>
+    <div class="actions">
+      <button id="story">开始《七分钟的候车室》</button>
+      <button id="refresh" class="secondary">刷新</button>
+      <button id="lock" class="secondary">锁定</button>
+    </div>
+    <section>
+      <h2>下一本读什么</h2>
+      <p>先提名作品。灯織会根据已读摘句里的线索挑选，找不到关联时随机探索。</p>
+      <label>书名<input id="title" maxlength="100"></label>
+      <label>主题词<input id="topic" maxlength="40" placeholder="例如 校时"></label>
+      <div class="actions">
+        <button id="candidate" class="secondary">提名</button>
+        <button id="discover">让灯織选一本</button>
+      </div>
+    </section>
+    <small>灯織的看法由本地规则生成，不代表真实情感。资料类别由提供者标注，未经事实核验。讨论仅在此页记录，不发往聊天或外部平台。</small>
+    <div id="works"></div>
+  </div>
+</main>
+</body>
+</html>
