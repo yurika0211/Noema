@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>灯織 · 故事审稿</title>
+<link rel="stylesheet" href="/tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--noema-ink);background:var(--noema-bg);font:16px/1.7 var(--font-serif)}
+main{max-width:var(--measure);margin:auto;padding:var(--space-page);overflow-wrap:anywhere}
+header,.actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-tight)}
+header{justify-content:space-between}
+h1,h2,h3,p{margin:.45em 0}
+h1{font-size:1.65rem;font-weight:500;letter-spacing:.06em} h2{font-size:1.18rem}
+a,summary{color:var(--noema-accent)}
+section,article{margin-block:var(--space-block);padding:var(--space-block);background:var(--paper);border:1px solid var(--line);border-radius:12px}
+label,small,#status,button,input,textarea,summary{font:14px/1.6 var(--font-ui)}
+label,small{display:block;margin-block:var(--space-tight)}
+input,textarea,button{max-width:100%;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit}
+input:not([type=checkbox]),textarea{width:100%}
+button,summary{cursor:pointer}
+button{min-height:var(--touch);background:var(--noema-accent);color:var(--paper);border-color:transparent}
+button:disabled{opacity:.55;cursor:default}
+button.secondary{background:var(--you);color:var(--noema-ink)}
+button.reject{background:var(--stop)}
+pre{margin:10px 0;padding:10px 14px;background:var(--noema-bg);white-space:pre-wrap;unicode-bidi:plaintext;font:inherit}
+.error{color:var(--stop)}
+#status{min-height:1.6em}
+details{margin:.65em 0}
+</style>
+<script defer src="/approval.js"></script>
+</head>
+<body>
+<main>
+  <header><h1>故事审稿</h1><a href="/">回到对话</a></header>
+  <p>核对一份完整的故事稿。只有你批准的版本才能写入本机状态目录下的 <code>approval/story.txt</code>。不写其他文件夹，不发布。</p>
+  <section id="gate">
+    <label>连接密钥<input id="key" type="password" autocomplete="off" placeholder="NOEMA_BIND_KEY"></label>
+    <button id="connect" type="button">打开审稿台</button>
+  </section>
+  <p id="status" role="status" aria-live="polite"></p>
+  <div id="desk" hidden>
+    <div class="actions">
+      <button id="refresh" type="button" class="secondary">刷新</button>
+      <button id="lock" type="button" class="secondary">锁定</button>
+    </div>
+    <p id="warning" class="error" role="alert" hidden>原稿与上次保存的记录不符。已停止读写，请先核对本机文件和审计记录。</p>
+    <section>
+      <h2>本机原稿</h2>
+      <pre id="story"></pre>
+      <small id="hash"></small>
+    </section>
+    <h2>待审的完整新稿</h2>
+    <div id="pending"></div>
+    <section>
+      <h2>自己提一版</h2>
+      <label>修改目标<input type="text" id="goal" maxlength="120" autocomplete="off" placeholder="例如，给候车室的相遇换个结尾"></label>
+      <label>新稿全文<textarea id="draft" rows="8" maxlength="65536" autocomplete="off" spellcheck="false"></textarea></label>
+      <small>最多 64 KiB。提交预览会保存摘要和调用记录，稿件暂存于服务内存中。批准后，正文和修改目标会以明文保存在本机。</small>
+      <div class="actions">
+        <button id="propose" type="button">提交预览</button>
+        <button id="reset" type="button" class="secondary">放弃编辑，载入原稿</button>
+      </div>
+    </section>
+    <section>
+      <h2>审计记录</h2>
+      <small>按提案时间倒序。只有保存并复核成功的稿件才会留下共同经历。失败或结果未知时，请先核对本机文件。</small>
+      <div id="audit"></div>
+    </section>
+  </div>
+</main>
+</body>
+</html>
