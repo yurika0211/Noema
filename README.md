@@ -45,7 +45,19 @@ GOWORK=off go run ./cmd/noema -listen 127.0.0.1:8787
 
 `NOEMA_BIND_KEY` / `-api-key` 为空时 `-listen` 直接启动失败；运行时 `/v1/capabilities`、`/v1/ws` 返回 401，只有 `/healthz` 不鉴权。不要把 Origin 检查当鉴权，也不要为了本地方便留空 key。
 
-模拟器默认连 `ws://10.0.2.2:8787/v1/ws`。真机用电脑的 LAN 地址。不要把 `NOEMA_HOME` 设成 `~/.luckyagent`，也不要把 `NOEMA_STATE_DIR` 放进 `NOEMA_HOME`（启动时会拒绝）。
+模拟器连 `ws://10.0.2.2:<port>/v1/ws`。后端仍可只听 `127.0.0.1`，`<port>` 与 `NOEMA_LISTEN` 一致，默认 8787。
+
+真机连接电脑时，优先使用 USB 调试端口转发或受信任的 TLS 代理。普通局域网直连需要监听手机可达的网卡。下面的临时示例会监听所有网卡，明文 WS 会传输密钥和内容，只能在受控测试网络中使用，并限制防火墙来源。
+
+```bash
+export NOEMA_BIND_KEY=...
+export NOEMA_LISTEN=0.0.0.0:8787
+./scripts/noema-up.sh
+```
+
+App 填 `ws://<电脑 LAN>:8787/v1/ws` 和同一把 `NOEMA_BIND_KEY`。通过 WSL 运行时还需确认端口能从目标网卡访问。仅监听回环地址时不能直接使用电脑的 LAN 地址。
+
+另开一个端口做临时转发（例如本机曾把 8790 转到 8788）在那个进程退出后就没有了，不能当成启动方式。不要把 `NOEMA_HOME` 设成 `~/.luckyagent`，也不要把 `NOEMA_STATE_DIR` 放进 `NOEMA_HOME`（启动时会拒绝）。
 
 只看能力面：
 
@@ -90,7 +102,11 @@ cp local.properties.example local.properties   # 填 sdk.dir
 
 `./scripts/noema-up.sh` 起来之后，浏览器打开它打印的地址，例如 `http://127.0.0.1:8787/`。页面在 `apps/web`，由同一个进程提供，不直连 `lh serve`。
 
-页上的 WebSocket 默认是 `ws://127.0.0.1:8787/v1/ws`，BIND_KEY 填和后端同一把。内置页面经 WebSocket 子协议传递密钥，不写入 URL 或本地存储。旧版查询参数仅兼容 `/v1/ws` 与 `/v1/capabilities`。新接口只接收 `Authorization: Bearer <key>`。刷新后再次输入密钥，用本地记住的 session 和 `last_seq` 重放，不新开会话。Galgame 只换立绘和对白框的布局。页脚可进入 `/activity` 作品手记及 `/decisions` 本地提醒。诊断页可进入 `/inspector` 检查账本。各页需重新输入连接密钥。
+WebSocket 地址默认指向当前页面所在的服务，路径为 `/v1/ws`。输入后端的 `NOEMA_BIND_KEY` 后点「连接」。内置页经 WebSocket 子协议传递密钥，不写入 URL 或本地存储。旧版查询参数仅兼容 `/v1/ws` 与 `/v1/capabilities`。新接口只接收 `Authorization: Bearer <key>`。
+
+对话和剧场共用一个 session，切换时只改变布局。刷新后再次输入密钥，客户端带上保存的 session 和 `last_seq` 请求增量重放，不重复提交聊天。页脚提供 `/activity` 作品手记和 `/decisions` 本地约定。诊断页可进入 `/inspector` 检查账本。各页需重新输入密钥。
+
+`apps/web/app_test.js` 覆盖发送、停止、游标恢复、旧连接隔离、重复正文和错误后恢复。浏览器及真实二进制的复测方法见[路线矩阵](docs/roadmap.md)。
 
 立绘是占位，不是正式资产。表情和 OpenUI 不在这一页。页脚「诊断」进 `/trace`，只列本页签收到的 seq、type、run_id、event_id、时间。payload 只显示字段名和字节数，不铺正文。
 
@@ -118,7 +134,7 @@ cd apps/android && ./gradlew :app:installDebug
 # App 设置里填 ws://10.0.2.2:8787/v1/ws 和同一把 BIND_KEY
 ```
 
-验收要点（服务端五条和 Android 一轮已记下；重启后续 `seq` 还没验）：
+验收要点（服务端五条和 Android 一轮已记下；重启后续 `seq` 另用本机合成端点验证）：
 
 1. 发一条，正文流式出现。
 2. 回合进行中 Stop，终态是 `cancelled`，不再补 `done`。
