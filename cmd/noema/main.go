@@ -18,6 +18,7 @@ import (
 	"github.com/yurika0211/Noema/internal/estuary"
 	"github.com/yurika0211/Noema/internal/eventlog"
 	"github.com/yurika0211/Noema/internal/observe"
+	"github.com/yurika0211/Noema/internal/paths"
 	"github.com/yurika0211/Noema/internal/transport"
 )
 
@@ -48,6 +49,14 @@ func run(args []string) error {
 		return fmt.Errorf("-listen requires NOEMA_BIND_KEY / -api-key; /v1/* is rejected without a key, including loopback")
 	}
 
+	if listenAddr != "" {
+		if err := ensureStateDirOutsideHome(*stateDir, *home); err != nil {
+			return err
+		}
+	}
+	if os.Getenv("NOEMA_MODE") == "probe" && !*capsOnly && listenAddr == "" {
+		return fmt.Errorf("probe mode requires -listen or -capabilities")
+	}
 	prompt, err := loadSoul()
 	if err != nil {
 		return err
@@ -75,9 +84,6 @@ func run(args []string) error {
 	defer stop()
 
 	if listenAddr != "" {
-		if err := ensureStateDirOutsideHome(*stateDir, adapter.HomeDir()); err != nil {
-			return err
-		}
 		logStore, err := eventlog.Open(*stateDir)
 		if err != nil {
 			return err
@@ -94,7 +100,9 @@ func run(args []string) error {
 			return err
 		}
 		defer index.Close()
-		ledger.AttachIndex(index)
+		if err := ledger.AttachIndex(index); err != nil {
+			return err
+		}
 		srv := &transport.Server{
 			Addr:        listenAddr,
 			APIKey:      bindKey,
@@ -103,6 +111,9 @@ func run(args []string) error {
 			Log:         logStore,
 			Ledger:      ledger,
 			Observe:     observe.New(os.Stderr),
+		}
+		if err := configureProduct(ctx, *stateDir, srv); err != nil {
+			return err
 		}
 		errCh := make(chan error, 1)
 		go func() { errCh <- srv.ListenAndServe() }()
@@ -253,15 +264,16 @@ func ensureStateDirOutsideHome(stateDir, homeDir string) error {
 	if state == "" {
 		return fmt.Errorf("state dir is required")
 	}
-	absState, err := filepath.Abs(state)
+	absState, err := paths.Resolve(state)
 	if err != nil {
 		return fmt.Errorf("resolve state dir: %w", err)
 	}
-	absHome, err := filepath.Abs(strings.TrimSpace(homeDir))
+	absHome, err := paths.Resolve(homeDir)
 	if err != nil {
 		return fmt.Errorf("resolve home dir: %w", err)
 	}
-	if absState == absHome || strings.HasPrefix(absState, absHome+string(os.PathSeparator)) {
+	relative, relErr := filepath.Rel(absHome, absState)
+	if relErr == nil && (relative == "." || filepath.IsLocal(relative)) {
 		return fmt.Errorf("state dir %s is inside the Lucky HomeDir %s; use a Noema-owned directory such as data/noema-state", absState, absHome)
 	}
 	return nil

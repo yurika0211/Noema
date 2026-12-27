@@ -39,6 +39,10 @@ type Server struct {
 	Log         *eventlog.Store
 	Ledger      *estuary.Ledger
 	Observe     *observe.Logger
+	Activity    http.Handler
+	Decisions   http.Handler
+	OnChat      func(eventID string, at time.Time) error
+	Probe       bool
 
 	mu      sync.Mutex
 	httpSrv *http.Server
@@ -93,6 +97,15 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/v1/capabilities", s.handleCapabilities)
 	mux.HandleFunc("/v1/ws", s.handleWS)
+	if s.Ledger != nil {
+		mux.Handle("/v1/inspector/", http.StripPrefix("/v1/inspector", estuary.Inspector(s.Ledger)))
+	}
+	if s.Activity != nil {
+		mux.Handle("/v1/activity/", http.StripPrefix("/v1/activity", s.Activity))
+	}
+	if s.Decisions != nil {
+		mux.Handle("/v1/decisions/", http.StripPrefix("/v1/decisions", s.Decisions))
+	}
 	mux.Handle("/", noemaweb.Handler())
 	return mux
 }
@@ -252,6 +265,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			})
 			_ = writeJSON(conn, out)
 		case protocol.TypeChat:
+			if s.Probe {
+				_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, SessionID: sessionID, ClientRequestID: env.ClientRequestID, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "probe mode: model turns disabled"})})
+				continue
+			}
 			stopTurn()
 			turnCtx, turnCancel := context.WithCancel(r.Context())
 			mu.Lock()
@@ -442,6 +459,11 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 					})
 					s.Observe.Finish(turn, "error", class)
 					return
+				}
+				// Only completed, durably recorded turns affect local preferences.
+				// This optional projection must not retry or invalidate a chat.
+				if s.OnChat != nil && s.OnChat(stored.EventID, stored.CreatedAt) != nil {
+					class = "decision_observe"
 				}
 				if err := writeJSON(conn, stored); err != nil {
 					s.Observe.Finish(turn, status, class)

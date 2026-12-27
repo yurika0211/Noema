@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>账本检查 · Noema</title>
+<link rel="stylesheet" href="/tokens.css">
+<style>
+*{box-sizing:border-box}
+body{background:var(--noema-bg);color:var(--noema-ink);font:16px/1.6 var(--font-ui);max-width:var(--measure);margin:auto;padding:var(--space-page)}
+h1{font:26px var(--font-serif)}
+a,button{color:var(--control-button)}
+p{margin:var(--space-tight) 0;overflow-wrap:anywhere}
+aside,small{font-size:14px}
+header,form,nav{display:flex;align-items:center;gap:var(--space-tight);flex-wrap:wrap}
+header{justify-content:space-between}
+form,article,aside{margin:var(--space-block) 0;padding:var(--space-block);background:var(--control-card);border:1px solid var(--control-border);border-radius:8px}
+select,input,button{font:inherit;max-width:100%;border:1px solid var(--control-border);background:var(--control-field);border-radius:6px;padding:var(--space-tight);min-height:var(--touch)}
+input{flex:1 0 10rem;min-width:0}
+button{cursor:pointer;font-weight:500}
+.danger{color:var(--control-danger)}
+#status{min-height:1.6em}
+</style>
+</head>
+<body>
+<header><h1>账本检查</h1><a href="/trace">返回诊断</a></header>
+<aside>仅供开发者核对来源和归属。查询不会调用模型。即使从投影发起删除，也会清除账本中来源事件的双方记录和相关投影。独立的协议回放和 SDK 会话仍保留。</aside>
+<form id="filter">
+<input id="key" aria-label="连接密钥" type="password" autocomplete="off" placeholder="连接密钥" required>
+<label>主体 <select id="subject"><option value="user">用户</option><option value="character">灯織</option></select></label>
+<label>范围 <select id="scope"><option value="event">事件</option><option value="memory">投影</option><option value="activity">活动</option><option value="intent">意图</option></select></label>
+<label>状态 <select id="state"><option value="active">有效</option><option value="expired">已过期</option><option value="all">全部</option></select></label>
+<button>查看记录</button>
+<input id="query" aria-label="事实关键词" placeholder="事实关键词">
+<button type="button" id="recall">查有效事实</button>
+<button type="button" id="search">对照事件索引</button>
+</form>
+<p id="status" role="status"></p>
+<main id="results"></main>
+<button id="more" hidden>查看更早记录</button>
+<script src="/inspector.js"></script>
+</body>
+</html>

@@ -7,7 +7,7 @@ import (
 	"net/http"
 )
 
-//go:embed tokens.css index.html app.js trace.html trace.js
+//go:embed tokens.css index.html app.js trace.html trace.js inspector.html inspector.js activity.html activity.js decisions.html decisions.js
 var files embed.FS
 
 func Handler() http.Handler {
@@ -17,8 +17,12 @@ func Handler() http.Handler {
 	}
 	filesHandler := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/trace" {
-			r.URL.Path = "/trace.html"
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		switch r.URL.Path {
+		case "/trace", "/inspector", "/activity", "/decisions":
+			r.URL.Path += ".html"
 		}
 		filesHandler.ServeHTTP(w, r)
 	})

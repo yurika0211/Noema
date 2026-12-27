@@ -2,7 +2,9 @@
 
 独立产品入口。Lucky Agent 只作为进程内执行引擎，不复用它的工作台界面。
 
-运行时和 Android 客户端在同一个仓库。第一期样品证明：独立 HomeDir、固定会话、文本流、取消、capability 报告，事件日志落盘重放，以及 `noema.v1` WebSocket。人格包、关系状态、受控记忆和主动联系不在这个样品里。
+运行时和 Android 客户端在同一个仓库。第一期样品证明：独立 HomeDir、固定会话、文本流、取消、capability 报告，事件日志落盘重放，以及 `noema.v1` WebSocket。本地偏好、约定、作品手记与账本检查现已接入。它们不会给模型注入关系或私密记忆。
+
+[路线、依赖与验证矩阵](docs/roadmap.md) · [账本检查](docs/continuity.md) · [约定与邀请](docs/decisions.md) · [作品手记](docs/activity.md)
 
 ## 现状
 
@@ -14,7 +16,7 @@
 - Android 文本壳：`apps/android`
 - Web 样品：`apps/web`（由 `-listen` 提供，不是 Lucky 工作台）
 - 角色原则：`characters/hiori/SOUL.md`（初始化写入独立 HomeDir，不是逐轮注入）
-- Estuary 契约：`docs/estuary-event.schema.json`。进程内双主体账本在 `internal/estuary`，由 `-listen` 打开，落在 `-state-dir` / `NOEMA_STATE_DIR` 的 `estuary/events.jsonl`。同一目录下 `estuary/index/<subject>.sqlite` 是按主体隔离的文本索引（Noema 自己的 sqlite 投影，不导入私有 estuary 模块）。不是第三个服务，也不把账本或检索结果注入模型。记忆召回未接入
+- Estuary 契约：`docs/estuary-event.schema.json`。进程内双主体账本在 `internal/estuary`，由 `-listen` 打开，落在 `-state-dir` / `NOEMA_STATE_DIR` 的 `estuary/events.jsonl`。同一目录下 `estuary/index/<subject>.sqlite` 是按主体隔离的文本索引（Noema 自己的 sqlite 投影，不导入私有 estuary 模块）。不是第三个服务，也不把账本或检索结果注入模型。本地检查与检索可用，模型召回未接入
 - 为什么嵌入 SDK、不起 Estuary 服务：`docs/adr/0001-embed-sdk.md`
 - 回合观测：stderr 一行 `component=turn`，只有协议版本、session、run、client_request_id、状态、耗时、首段时间和字节数。不写对话正文
 - 当前 SDK pin **没有** 宿主上下文、审批回传、`ui_delta`。对应方法返回 `unsupported`。
@@ -33,7 +35,7 @@ export NOEMA_STATE_DIR=/var/lib/noema/state   # 可选，默认 data/noema-state
 ./scripts/noema-up.sh
 ```
 
-`scripts/noema-up.sh` 就是上面这条 `go run ./cmd/noema -listen`，默认 `127.0.0.1:8787`（可用 `NOEMA_LISTEN` 改）。没有 `NOEMA_BIND_KEY` 直接退出。`NOEMA_HOME` 含 `.luckyagent` 直接退出。`NOEMA_MODE=live`（默认）在没有 `NOEMA_API_KEY` 时退出，并提示改用 probe。`NOEMA_MODE=probe` 只把进程拉起来供 `/healthz` 和 `/v1/capabilities`，不证明模型回合。
+`scripts/noema-up.sh` 就是上面这条 `go run ./cmd/noema -listen`，默认 `127.0.0.1:8787`（可用 `NOEMA_LISTEN` 改）。没有 `NOEMA_BIND_KEY` 直接退出。`NOEMA_HOME` 含 `.luckyagent` 直接退出。`NOEMA_MODE=live`（默认）在没有 `NOEMA_API_KEY` 时退出，并提示改用 probe。`NOEMA_MODE=probe` 允许本地活动、约定、账本检查和协议回放，拒绝模型对话。请用独立测试目录，probe 的本地修改仍会落盘。
 
 等价的手写命令：
 
@@ -69,7 +71,7 @@ GOWORK=off go run ./cmd/noema -capabilities
 - 主体是 `user` 与 `character`（灯織 / `hiori`）。`session_id` 只是会话，不用作 `subject_id`。
 - 同一轮完成的对话（协议 `done`）写两条 `namespace=event`、`kind=chat_turn`，共享信封里的 `event_id`、`session_id`、`seq`。用户记录只有用户消息，角色记录只有助手正文。
 - 按 `subject_id` 读取不会带出另一主体的 payload。`provenance.fictional=true` 原样保存，可过滤，不会升格成现实。
-- 协议重放仍走 `sessions/*.jsonl`。账本和主体索引都不进入 Lucky 上下文。`Search(subject_id, query)` 只查该主体的 sqlite；`provenance.fictional=true` 不进现实索引。没有模型召回、删除或过期 API。缺外部向量服务时用本地 hash embedder，`-listen` 不因此失败。
+- 协议重放仍走 `sessions/*.jsonl`。账本和主体索引都不进入 Lucky 上下文。`Search(subject_id, query)` 只查该主体的 sqlite；`provenance.fictional=true` 不进现实索引。开发者可纠正、过期或撤回，范围见 [账本检查](docs/continuity.md)。未接入模型召回。缺外部向量服务时用本地 hash embedder，`-listen` 不因此失败。
 - 装载时截掉无换行的崩溃残尾。状态目录不能放进 Lucky HomeDir。
 
 ## Android
@@ -88,11 +90,11 @@ cp local.properties.example local.properties   # 填 sdk.dir
 
 `./scripts/noema-up.sh` 起来之后，浏览器打开它打印的地址，例如 `http://127.0.0.1:8787/`。页面在 `apps/web`，由同一个进程提供，不直连 `lh serve`。
 
-页上的 WebSocket 默认是 `ws://127.0.0.1:8787/v1/ws`，BIND_KEY 填和后端同一把。浏览器不能设 `Authorization` 头，所以握手把 key 放在 `access_token` 查询参数里，服务端只在 `/v1/*` 上接受它。刷新后用本地记住的 session 和 `last_seq` 重放，不新开会话。Galgame 只换立绘和对白框的布局。活动和回忆是空卡片，标明未接入 / 模拟，点击不写记忆。
+页上的 WebSocket 默认是 `ws://127.0.0.1:8787/v1/ws`，BIND_KEY 填和后端同一把。内置页面经 WebSocket 子协议传递密钥，不写入 URL 或本地存储。旧版查询参数仅兼容 `/v1/ws` 与 `/v1/capabilities`。新接口只接收 `Authorization: Bearer <key>`。刷新后再次输入密钥，用本地记住的 session 和 `last_seq` 重放，不新开会话。Galgame 只换立绘和对白框的布局。页脚可进入 `/activity` 作品手记及 `/decisions` 本地提醒。诊断页可进入 `/inspector` 检查账本。各页需重新输入连接密钥。
 
 立绘是占位，不是正式资产。表情和 OpenUI 不在这一页。页脚「诊断」进 `/trace`，只列本页签收到的 seq、type、run_id、event_id、时间。payload 只显示字段名和字节数，不铺正文。
 
-## 模拟器一轮（服务端与 Android 文本壳已过）
+## 模拟器一轮（历史实测范围）
 
 2026-11-04 已用真实 provider 和 Node WebSocket 对 `127.0.0.1:8788` 跑过 `noema.v1`（当时 `8787` 是别的服务）。同一天 Android 模拟器连上同一套协议，见下面「Android 模拟器」。
 

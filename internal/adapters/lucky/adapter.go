@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +13,7 @@ import (
 	"github.com/yurika0211/luckyagent-app/sdk"
 
 	"github.com/yurika0211/Noema/internal/engine"
+	"github.com/yurika0211/Noema/internal/paths"
 )
 
 // Config 是适配层启动参数。HomeDir 必须显式设置，不能落到 ~/.luckyagent。
@@ -39,7 +40,7 @@ func Open(cfg Config) (*Adapter, error) {
 	if home == "" {
 		return nil, fmt.Errorf("lucky adapter: HomeDir is required")
 	}
-	abs, err := filepath.Abs(home)
+	abs, err := paths.Resolve(home)
 	if err != nil {
 		return nil, fmt.Errorf("lucky adapter: resolve HomeDir: %w", err)
 	}
