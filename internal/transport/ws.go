@@ -27,15 +27,8 @@ const maxFrameBytes = 8_000_000
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
-	CheckOrigin: func(r *http.Request) bool {
-		origin := strings.TrimSpace(r.Header.Get("Origin"))
-		if origin == "" {
-			return true
-		}
-		return strings.HasPrefix(origin, "http://127.0.0.1") ||
-			strings.HasPrefix(origin, "http://localhost") ||
-			strings.HasPrefix(origin, "http://10.0.2.2")
-	},
+	CheckOrigin:     browserOrigin,
+	Subprotocols:    []string{protocol.Version},
 }
 
 type Server struct {
@@ -154,17 +147,8 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized: NOEMA_BIND_KEY is not configured", http.StatusUnauthorized)
 			return
 		}
-		got := strings.TrimSpace(r.Header.Get("Authorization"))
-		if strings.HasPrefix(got, "Bearer ") {
-			got = strings.TrimSpace(strings.TrimPrefix(got, "Bearer "))
-		}
-		if got == "" {
-			got = strings.TrimSpace(r.Header.Get("X-API-Key"))
-		}
-		// 浏览器 WebSocket 不能设 Authorization。只接受 access_token 查询参数。
-		if got == "" {
-			got = strings.TrimSpace(r.URL.Query().Get("access_token"))
-		}
+		w.Header().Set("Cache-Control", "no-store")
+		got := bindCredential(r)
 		if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -299,9 +283,19 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 // replay_complete 是控制帧，不落盘也不占 seq：重连不该改写事件日志。
 func (s *Server) replay(conn *wsConn, sessionID string, env protocol.Envelope) {
 	var body protocol.ReplayPayload
-	_ = json.Unmarshal(env.Payload, &body)
-	for _, ev := range s.Log.After(sessionID, body.LastSeq) {
-		_ = writeJSON(conn, ev)
+	if len(env.Payload) > 0 && json.Unmarshal(env.Payload, &body) != nil || body.LastSeq < 0 {
+		_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "invalid replay cursor"})})
+		return
+	}
+	events, cursor, err := s.Log.Snapshot(sessionID, body.LastSeq)
+	if err != nil {
+		_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "event log unavailable"})})
+		return
+	}
+	for _, ev := range events {
+		if writeJSON(conn, ev) != nil {
+			return
+		}
 	}
 	_ = writeJSON(conn, protocol.Envelope{
 		Protocol:    protocol.Version,
@@ -309,7 +303,7 @@ func (s *Server) replay(conn *wsConn, sessionID string, env protocol.Envelope) {
 		SessionID:   sessionID,
 		CharacterID: s.CharacterID,
 		CreatedAt:   time.Now().UTC(),
-		Payload:     eventlog.MustPayload(map[string]int64{"last_seq": s.Log.LastSeq(sessionID)}),
+		Payload:     eventlog.MustPayload(map[string]int64{"last_seq": cursor}),
 	})
 }
 
@@ -401,7 +395,7 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 			s.Observe.Finish(turn, status, class)
 			return
 		case ev, ok := <-events:
-			if !ok {
+			if !ok || ctx.Err() != nil {
 				s.Observe.Finish(turn, status, class)
 				return
 			}
