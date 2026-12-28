@@ -4,7 +4,7 @@
 
 运行时和 Android 客户端在同一个仓库。第一期样品证明：独立 HomeDir、固定会话、文本流、取消、capability 报告，事件日志落盘重放，以及 `noema.v1` WebSocket。本地偏好、约定、作品手记与账本检查现已接入。默认 SDK 不注入产品关系或私密记忆。可选的[受控模型连接](docs/controlled.md)支持逐轮授权和来源校验。
 
-[路线、依赖与验证矩阵](docs/roadmap.md) · [账本检查](docs/continuity.md) · [约定与邀请](docs/decisions.md) · [作品手记](docs/activity.md) · [共写审稿](docs/approval.md) · [通话演练](docs/calls.md) · [撤回整个会话](docs/session-erasure.md)
+[路线、依赖与验证矩阵](docs/roadmap.md) · [账本检查](docs/continuity.md) · [约定与邀请](docs/decisions.md) · [作品手记](docs/activity.md) · [共写审稿](docs/approval.md) · [通话演练](docs/calls.md) · [撤回整个会话](docs/session-erasure.md) · [角色包核对](docs/avatar.md) · [加速回放](docs/lab.md)
 
 ## 现状
 

@@ -35,6 +35,7 @@ var upgrader = websocket.Upgrader{
 }
 
 type Server struct {
+	Avatar        http.Handler
 	OnErase       func(string) error
 	Stories       *approval.Service
 	Calls         http.Handler
@@ -108,6 +109,9 @@ func (s *Server) routes() *http.ServeMux {
 	if s.Ledger != nil {
 		s.registerErasure(mux)
 		mux.Handle("/v1/inspector/", http.StripPrefix("/v1/inspector", estuary.Inspector(s.Ledger)))
+	}
+	if s.Avatar != nil {
+		mux.Handle("/v1/avatar/", http.StripPrefix("/v1/avatar", s.Avatar))
 	}
 	if s.Stories != nil {
 		mux.Handle("/v1/approval/", http.StripPrefix("/v1/approval", s.Stories.Handler()))
