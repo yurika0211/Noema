@@ -223,3 +223,6 @@ assert.equal(cleared.sessionId,"");
 assert.equal(cleared.lastSeq,0);
 assert.deepEqual(cleared.seen,[]);
 assert.equal(log.children.length,0);
+assert.equal(nodes["#draft"].value,"");
+listeners["gal:click"]();
+assert.equal(nodes["#draft"].value,"");
