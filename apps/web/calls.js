@@ -7,18 +7,32 @@
     disconnected: "连接中断，请回到文字对话", shutdown: "服务已停止", ended: "通话已结束",
   };
   let key = "", epoch = 0, serial = 0, state, stream, utterance, localVoice, polling;
+  let voiceTurn = null;
   const synth = window.speechSynthesis;
 
   function voices() {
     localVoice = synth?.getVoices().find(v => v.localService === true && /^zh(-|$)/i.test(v.lang));
     el("voice").disabled = !localVoice;
-    if (!localVoice) el("voice").checked = false;
+    if (!localVoice) mute();
     el("voiceNote").textContent = localVoice ? "仅朗读合成台词。" : "没有可用的本地中文语音，使用字幕。";
   }
   synth?.addEventListener("voiceschanged", voices);
   voices();
 
+  el("voice").addEventListener("change", () => {
+    if (!el("voice").checked) return mute();
+  });
+
+  function mute() {
+    el("voice").checked = false;
+    const playing = utterance && voiceTurn;
+    silence();
+    // Before speech arrives, keep receiving captions and interrupt only
+    // once the server is waiting for this turn's playback acknowledgement.
+    if (playing) return sync("interrupt", "POST", playing);
+  }
   function silence() {
+    voiceTurn = null;
     if (utterance) {
       utterance.onend = utterance.onerror = null;
       utterance = null;
@@ -44,6 +58,7 @@
 
   function render(v) {
     const active = Boolean(v.call_id);
+    if (!active || state?.call_id !== v.call_id) el("voice").checked = false;
     if (!active || state?.call_id !== v.call_id || v.turn !== state?.turn) {
       silence();
       el("captions").textContent = "";
@@ -104,11 +119,14 @@
 
   function speak(text, turn, mine) {
     function acknowledge(result) {
-      if (stream !== mine) return;
+      if (stream !== mine || voiceTurn !== turn) return;
+      voiceTurn = null;
       utterance = null;
       return sync("playback", "POST", {...turn, result});
     }
-    if (!localVoice) return acknowledge("failed");
+    if (voiceTurn !== turn || !el("voice").checked || !localVoice) {
+      return sync("interrupt", "POST", turn);
+    }
     try {
       utterance = new window.SpeechSynthesisUtterance(text);
       utterance.voice = localVoice;
@@ -126,6 +144,8 @@
     const local = Boolean(el("voice").checked && localVoice);
     serial++;
     render({...state, ...turn, state: "recognizing"});
+    // Re-checking the box can only grant playback for a later turn.
+    voiceTurn = local ? turn : null;
     try {
       const response = await request("turn", "POST", {...turn, phrase, local_voice: local}, mine.signal);
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
