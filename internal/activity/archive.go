@@ -69,28 +69,31 @@ type entry struct {
 }
 
 type draft struct {
-	Event     string    `json:"event_id"`
-	Rating    int       `json:"user_rating"`
-	Text      string    `json:"text"`
-	CreatedAt time.Time `json:"created_at"`
+	Review    *exportReview `json:"review,omitempty"`
+	Event     string        `json:"event_id"`
+	Rating    int           `json:"user_rating"`
+	Text      string        `json:"text"`
+	CreatedAt time.Time     `json:"created_at"`
 }
 
 type command struct {
-	Revision   *int         `json:"revision"`
-	Action     string       `json:"action"`
-	ID         string       `json:"id,omitempty"`
-	Title      string       `json:"title,omitempty"`
-	Topic      string       `json:"topic,omitempty"`
-	Source     string       `json:"source,omitempty"`
-	Format     string       `json:"format,omitempty"`
-	Category   string       `json:"category,omitempty"`
-	Data       []byte       `json:"data,omitempty"`
-	Authorized bool         `json:"authorized,omitempty"`
-	Event      string       `json:"event_id,omitempty"`
-	Reply      string       `json:"reply,omitempty"`
-	Rating     int          `json:"rating,omitempty"`
-	Save       string       `json:"save,omitempty"`
-	Scene      *observation `json:"scene,omitempty"`
+	Subject      string       `json:"subject_id,omitempty"`
+	ReviewDigest string       `json:"review_sha256,omitempty"`
+	Revision     *int         `json:"revision"`
+	Action       string       `json:"action"`
+	ID           string       `json:"id,omitempty"`
+	Title        string       `json:"title,omitempty"`
+	Topic        string       `json:"topic,omitempty"`
+	Source       string       `json:"source,omitempty"`
+	Format       string       `json:"format,omitempty"`
+	Category     string       `json:"category,omitempty"`
+	Data         []byte       `json:"data,omitempty"`
+	Authorized   bool         `json:"authorized,omitempty"`
+	Event        string       `json:"event_id,omitempty"`
+	Reply        string       `json:"reply,omitempty"`
+	Rating       int          `json:"rating,omitempty"`
+	Save         string       `json:"save,omitempty"`
+	Scene        *observation `json:"scene,omitempty"`
 }
 
 var (
@@ -306,6 +309,12 @@ func (a *archive) step(dir *os.Root, engine storyEngine, w *work) error {
 }
 
 func (a *archive) record(w *work, e entry, start time.Time) {
+	// Advancing invalidates any pending preview. Retain issued receipts.
+	for i := range w.Drafts {
+		if r := w.Drafts[i].Review; r != nil && r.IssuedAt == nil {
+			w.Drafts[i].Review = nil
+		}
+	}
 	e.Micros = time.Since(start).Microseconds()
 	w.Entries = append(w.Entries, e)
 	w.Attempts = 0
@@ -380,6 +389,8 @@ func (a *archive) apply(dir *os.Root, engine storyEngine, c command) error {
 			w.Interventions++
 		}
 		w.Status = "ready"
+	case "review", "cancel_review":
+		return w.review(c, a.Works)
 	case "reply", "draft":
 		return w.discuss(c)
 	default:

@@ -58,7 +58,8 @@ function lock() {
   status("");
 }
 
-async function request(command) {
+async function request(command, expectedFile) {
+  let downloaded = false;
   if (pending || !key) return;
   const controller = new AbortController();
   pending = controller;
@@ -82,11 +83,30 @@ async function request(command) {
       const messages = {
         400: "请核对输入、资料格式和篇幅。",
         401: "连接密钥无效，请重新输入。",
-        409: "进度已变或作品重复，请刷新后核对。",
+        409: "进度已变、作品重复或条目已关联，请刷新后核对。",
         413: "文件过大，最多 4 MiB。",
         429: "本地活动预算已用尽，请检查手记容量。",
       };
       status(messages[response.status] || "无法确认保存结果，请刷新后核对。", true);
+      return;
+    }
+    if (command?.action === "export") {
+      const content = await response.text();
+      if (controller.signal.aborted) return;
+      if (response.headers.get("Content-Disposition") !== 'attachment; filename="noema-bangumi-local.json"' ||
+          !expectedFile || content !== expectedFile) {
+        return status("文件与审核内容不一致，已中止下载。请刷新后核对。", true);
+      }
+      const url = URL.createObjectURL(new Blob([content], { type: "application/json" }));
+      try {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "noema-bangumi-local.json";
+        a.click();
+        downloaded = true;
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       return;
     }
     const archive = await response.json();
@@ -104,6 +124,7 @@ async function request(command) {
     if (pending === controller) {
       pending = null;
       el("connect").disabled = false;
+      if (downloaded) await request();
     }
   }
 }
@@ -196,6 +217,45 @@ function manualScene(parent, work) {
   button(d, "结果不明，停止录入", () => request({ action: "uncertain", id: work.id }), true);
 }
 
+function reviewDraft(parent, work, draft, target, latest) {
+  const review = draft.review;
+  if (review?.issued_at) {
+    node(parent, "small", "本机导出记录 · 条目 " + review.subject_id + " · " + review.issued_at + " · SHA-256 " + review.sha256);
+  }
+  if (!latest || work.status === "needs_help") {
+    node(parent, "small", "请先核对进度。只有最新一条体验可导出。");
+    return;
+  }
+  node(parent, "small", "仅导出脱敏 JSON，不登录或发布。请勿填写账号。导出后本机将固定这部作品对应的条目。");
+  if (!review) {
+    const subject = field(parent, "Bangumi 作品条目编号（数字）", "input");
+    subject.inputMode = "numeric";
+    subject.maxLength = 9;
+    const prior = work.drafts.find((d) => d.review?.issued_at);
+    if (prior) {
+      subject.value = prior.review.subject_id;
+      subject.readOnly = true;
+    }
+    button(parent, "生成脱敏预览", () => {
+      if (!/^[1-9][0-9]{0,8}$/.test(subject.value)) return status("请填写 1 至 9 位正整数条目编号。", true);
+      return request({ ...target, action: "review", subject_id: subject.value });
+    });
+    return;
+  }
+  node(parent, "p", "即将导出的全部内容");
+  node(parent, "pre", review.preview);
+  const consent = field(parent, "我已核对作品编号、AI 身份和全文，仅授权在本机下载这一份", "input");
+  consent.type = "checkbox";
+  button(parent, review.issued_at ? "再次下载原文件" : "确认并下载到本机", () => {
+    if (!consent.checked) return status("请先审核并确认下载内容。", true);
+    consent.checked = false;
+    return request({ ...target, action: "export", authorized: true, review_sha256: review.sha256 }, review.preview);
+  });
+  if (!review.issued_at) {
+    button(parent, "取消此次预览", () => request({ ...target, action: "cancel_review" }), true);
+  }
+}
+
 function card(parent, work, entry, index) {
   const d = node(parent, "details");
   d.open = index === work.entries.length - 1;
@@ -217,6 +277,8 @@ function card(parent, work, entry, index) {
   if (draft) {
     node(discussion, "p", "Bangumi 本地草稿 · 你给了 " + draft.user_rating + "/10 · 未发布");
     node(discussion, "p", draft.text);
+    discussion.open = !!draft.review;
+    reviewDraft(discussion, work, draft, target, index === work.entries.length - 1);
   } else {
     const rating = field(discussion, "你的评分（1 至 10）", "input");
     rating.type = "number";
@@ -244,7 +306,7 @@ function render(archive) {
     const entries = work.entries || [];
     node(section, "h2", work.title);
     node(section, "small", [states[work.status], work.topic, work.total && (entries.length + "/" + work.total),
-      categories[work.category], formats[work.format], work.source].filter(Boolean).join(" · "));
+      categories[work.category], work.format === "manual-scene/v1" ? "手动剧情" : formats[work.format], work.source].filter(Boolean).join(" · "));
     if (work.reason) node(section, "p", work.reason);
     if (work.related_event) node(section, "small", "关联记录 · " + work.related_event);
     if (work.help) node(section, "p", work.help).className = "help";
