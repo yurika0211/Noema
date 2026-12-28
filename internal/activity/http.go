@@ -103,11 +103,15 @@ func restore(dir *os.Root) (*archive, error) {
 	}
 	steps := 0
 	for _, w := range a.Works {
-		if w == nil || w.ID == "" || w.Total < len(w.Entries) || w.Total > maxChapters ||
+		if w == nil || w.ID == "" || (w.Format != manualFormat && w.Total < len(w.Entries)) || w.Total > maxChapters ||
 			(w.Status == "complete") != (w.Total > 0 && len(w.Entries) == w.Total) {
 			return nil, errInvalid
 		}
-		if w.Kind == "story" {
+		if w.Format == manualFormat {
+			if !w.validManual() {
+				return nil, errInvalid
+			}
+		} else if w.Kind == "story" {
 			save := "station/v1/1"
 			for _, e := range w.Entries {
 				if e.Location != save {

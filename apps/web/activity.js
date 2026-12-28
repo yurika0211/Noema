@@ -40,7 +40,13 @@ function status(text, error = false) {
   el("status").className = error ? "error" : "";
 }
 
+function clearExternal() {
+  el("external-title").value = el("external-source").value = el("external-save").value = "";
+  el("external-consent").checked = false;
+}
+
 function lock() {
+  clearExternal();
   key = "";
   pending?.abort();
   pending = null;
@@ -88,6 +94,7 @@ async function request(command) {
     revision = archive.revision;
     render(archive);
     if (command?.action === "candidate") el("title").value = el("topic").value = "";
+    if (command?.action === "external") clearExternal();
     const changed = archive.works.find((w) => w.id === command?.id);
     if (changed?.help) status(changed.help, true);
     else status("共 " + archive.works.length + " 部作品，已记录 " + archive.steps + " 次体验。");
@@ -148,12 +155,55 @@ function resource(parent, work) {
   });
 }
 
+function manualScene(parent, work) {
+  node(parent, "small", "已导入 " + (work.entries?.length || 0) + " 幕 · 当前存档 " + work.save);
+  const d = node(parent, "details");
+  if (work.status === "needs_help") {
+    node(d, "summary", "人工核对存档");
+    const save = field(d, "已核对的当前存档编号", "input");
+    const confirm = field(d, "我已在原作中核实进度，可以继续录入", "input");
+    confirm.type = "checkbox";
+    button(d, "确认存档", () => {
+      if (!confirm.checked || save.value !== work.save) return status("请先核对原作中的存档编号。", true);
+      return request({ action: "confirm_save", id: work.id, authorized: true, save: save.value });
+    });
+    return;
+  }
+  node(d, "summary", "录入已看到的一幕");
+  node(d, "small", "按原作顺序录入一幕。只保存已观察文字，不读取游戏、操作按键或载入存档文件。");
+  const save = field(d, "这一幕的存档编号", "input");
+  const chapter = field(d, "章节或场景名", "input");
+  const dialogue = field(d, "台词（最多 4096 字）", "textarea");
+  dialogue.rows = 5;
+  const options = field(d, "实际可见的选项（每行一个，最多 12 项，可空）", "textarea");
+  const selected = field(d, "你实际选了哪一项（无选项请留空）", "input");
+  const next = field(d, "下一存档编号（结尾留空）", "input");
+  const final = field(d, "剧情已结束，本幕没有选项或下一存档", "input");
+  final.type = "checkbox";
+  const confirm = field(d, "我有权保存这些内容，已核实本幕与存档顺序", "input");
+  confirm.type = "checkbox";
+  button(d, "保存这幕", () => {
+    if (!confirm.checked) return status("请先核实并确认本幕。", true);
+    return request({
+      action: "observe", id: work.id, authorized: true,
+      scene: {
+        save: save.value.trim(), chapter: chapter.value.trim(), dialogue: dialogue.value,
+        options: options.value.split("\n").map((s) => s.trim()).filter(Boolean),
+        selected: selected.value.trim(), next_save: next.value.trim(), final: !!final.checked,
+      },
+    });
+  });
+  button(d, "结果不明，停止录入", () => request({ action: "uncertain", id: work.id }), true);
+}
+
 function card(parent, work, entry, index) {
   const d = node(parent, "details");
   d.open = index === work.entries.length - 1;
   node(d, "summary", (work.kind === "story" ? "场景 " : "章节 ") + (index + 1) + " · " + entry.location);
+  if (entry.chapter) node(d, "p", entry.chapter + (entry.next_save ? " · 下一存档 " + entry.next_save : " · 结尾"));
   node(d, "blockquote", entry.quote);
-  if (entry.options) node(d, "p", "选项 · " + entry.options.join(" / ") + "　选择 · " + entry.choice);
+  if (entry.options) node(d, "p", "选项 · " + entry.options.join(" / ") + "　灯織倾向 · " + entry.choice);
+  if (entry.selected) node(d, "p", "你实际选择 · " + entry.selected);
   node(d, "p", "灯織 · " + entry.character_opinion + entry.question);
   if (entry.user_opinion) node(d, "p", "你 · " + entry.user_opinion);
   const discussion = node(d, "details");
@@ -186,7 +236,7 @@ function card(parent, work, entry, index) {
 function render(archive) {
   el("gate").hidden = true;
   el("shelf").hidden = false;
-  el("story").hidden = archive.works.some((w) => w.kind === "story");
+  el("story").hidden = archive.works.some((w) => w.id === "story");
   el("discover").disabled = !archive.works.some((w) => w.status === "candidate");
   el("works").replaceChildren();
   for (const work of archive.works) {
@@ -203,8 +253,10 @@ function render(archive) {
     const actions = node(section, "div");
     actions.className = "actions";
     const run = (action) => () => request({ action, id: work.id });
+    const manual = work.format === "manual-scene/v1";
+    if (manual && ["ready", "needs_help"].includes(work.status)) manualScene(section, work);
     if (work.status === "ready") {
-      button(actions, work.kind === "story" ? "进入下一幕" : "读下一章", run("step"));
+      if (!manual) button(actions, work.kind === "story" ? "进入下一幕" : "读下一章", run("step"));
       button(actions, "暂停", run("pause"), true);
     }
     if (work.status === "paused") button(actions, "恢复", run("resume"));
@@ -224,3 +276,10 @@ el("refresh").onclick = () => request();
 el("candidate").onclick = () => request({ action: "candidate", title: el("title").value, topic: el("topic").value });
 el("story").onclick = () => request({ action: "story" });
 el("discover").onclick = () => request({ action: "discover" });
+el("external").onclick = () => {
+  if (!el("external-consent").checked) return status("请确认有权在本机保存该作品的剧情。", true);
+  return request({
+    action: "external", title: el("external-title").value, source: el("external-source").value,
+    save: el("external-save").value.trim(), authorized: true,
+  });
+};

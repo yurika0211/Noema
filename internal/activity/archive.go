@@ -40,6 +40,7 @@ type work struct {
 	Resource      string     `json:"sha256,omitempty"`
 	Total         int        `json:"total"`
 	Save          string     `json:"save,omitempty"`
+	FirstSave     string     `json:"first_save,omitempty"`
 	Entries       []entry    `json:"entries"`
 	Drafts        []draft    `json:"drafts,omitempty"`
 	Failures      int        `json:"failures"`
@@ -52,6 +53,8 @@ type entry struct {
 	ID        string    `json:"event_id"`
 	CreatedAt time.Time `json:"created_at"`
 	Location  string    `json:"location"`
+	Chapter   string    `json:"chapter,omitempty"`
+	Selected  string    `json:"selected,omitempty"`
 	Digest    string    `json:"sha256"`
 	Bytes     int       `json:"bytes"`
 	Quote     string    `json:"quote"`
@@ -73,19 +76,21 @@ type draft struct {
 }
 
 type command struct {
-	Revision   *int   `json:"revision"`
-	Action     string `json:"action"`
-	ID         string `json:"id,omitempty"`
-	Title      string `json:"title,omitempty"`
-	Topic      string `json:"topic,omitempty"`
-	Source     string `json:"source,omitempty"`
-	Format     string `json:"format,omitempty"`
-	Category   string `json:"category,omitempty"`
-	Data       []byte `json:"data,omitempty"`
-	Authorized bool   `json:"authorized,omitempty"`
-	Event      string `json:"event_id,omitempty"`
-	Reply      string `json:"reply,omitempty"`
-	Rating     int    `json:"rating,omitempty"`
+	Revision   *int         `json:"revision"`
+	Action     string       `json:"action"`
+	ID         string       `json:"id,omitempty"`
+	Title      string       `json:"title,omitempty"`
+	Topic      string       `json:"topic,omitempty"`
+	Source     string       `json:"source,omitempty"`
+	Format     string       `json:"format,omitempty"`
+	Category   string       `json:"category,omitempty"`
+	Data       []byte       `json:"data,omitempty"`
+	Authorized bool         `json:"authorized,omitempty"`
+	Event      string       `json:"event_id,omitempty"`
+	Reply      string       `json:"reply,omitempty"`
+	Rating     int          `json:"rating,omitempty"`
+	Save       string       `json:"save,omitempty"`
+	Scene      *observation `json:"scene,omitempty"`
 }
 
 var (
@@ -296,6 +301,11 @@ func (a *archive) step(dir *os.Root, engine storyEngine, w *work) error {
 		}
 		return nil // persist the failed attempt, never a reading event
 	}
+	a.record(w, e, start)
+	return nil
+}
+
+func (a *archive) record(w *work, e entry, start time.Time) {
 	e.Micros = time.Since(start).Microseconds()
 	w.Entries = append(w.Entries, e)
 	w.Attempts = 0
@@ -304,7 +314,6 @@ func (a *archive) step(dir *os.Root, engine storyEngine, w *work) error {
 	if len(w.Entries) == w.Total {
 		w.Status = "complete"
 	}
-	return nil
 }
 
 func (w *work) discuss(c command) error {
@@ -329,6 +338,9 @@ func (w *work) discuss(c command) error {
 			}
 		}
 		text := fmt.Sprintf("【AI 角色灯織 · 体验至 %d/%d】%s", i+1, w.Total, e.Opinion)
+		if w.Format == manualFormat {
+			text = fmt.Sprintf("【AI 角色灯織 · 已导入 %d 幕】%s", i+1, e.Opinion)
+		}
 		w.Drafts = append(w.Drafts, draft{Event: e.ID, Rating: c.Rating, Text: text, CreatedAt: time.Now().UTC()})
 		return nil
 	}
@@ -337,6 +349,8 @@ func (w *work) discuss(c command) error {
 
 func (a *archive) apply(dir *os.Root, engine storyEngine, c command) error {
 	switch c.Action {
+	case "external":
+		return a.external(c)
 	case "candidate", "story":
 		return a.add(c)
 	case "discover":
@@ -347,6 +361,8 @@ func (a *archive) apply(dir *os.Root, engine storyEngine, c command) error {
 		return errInvalid
 	}
 	switch c.Action {
+	case "observe", "uncertain", "confirm_save":
+		return a.observe(w, c)
 	case "provide":
 		return a.provide(dir, w, c)
 	case "step":

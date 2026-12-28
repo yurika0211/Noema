@@ -26,6 +26,16 @@
 
 点「开始《七分钟的候车室》」创建存档，再逐幕推进。内置只读引擎每次按存档返回当前场景。选择逻辑只接收当前台词和可见选项。在疑问场景中，灯織优先选择能核对记录的做法。每幕保存场景、台词、可见选项、决定、下个存档和观点。第三幕结束后可逐条展开回看。故事属虚构，未连接其他游戏、文字钩子、键鼠、桌面或外部发布工具。
 
+## 手动记录外部剧情
+
+只有在获得许可后才使用。展开「手动导入已观察的剧情」，登记作品名、来源和版本、起始存档编号，确认授权。本地记录中的存档编号是你为已知位置填写的短标识，只用英文字母、数字、短横线或下划线，最多 64 位。不要提交路径、账号、私人链接、二进制存档或未看到的内容。
+
+每次只录入一幕。按原作顺序填入当前编号、章节、台词、可见选项、你实际选择的原文，以及下一存档编号。结尾必须没有选项和后继编号。再次确认有权保存，再点「保存这幕」。每幕台词最多 4096 字，最多 12 个不重复选项，每项最多 100 字。结局前总幕数未知，结束后才确定。作品最多 256 幕，同一存档位置不可重复。
+
+灯織的倾向由当前台词和可见选项计算。实际选择另存，分支由你核实的存档顺序决定。记录只证明你提供了这些内容。Noema 不验证原作版权或实际游戏进度，不连接游戏、执行选项、捕捉屏幕或控制桌面。
+
+遇到错序、回环或主动选择「结果不明，停止录入」，手记停止接收剧情，不新增经历，不自动重试。请先核对原作，确认当前存档编号才能恢复录入。不要重新执行结果不明的游戏操作。普通暂停可直接恢复。
+
 ## API 与恢复
 
 后端宿主在鉴权后挂载 `/v1/activity/`。所有请求都需要 `Authorization: Bearer <绑定密钥>`。不接受查询参数。GET 返回 `revision`、`steps` 和 `works`。POST 发送 `application/json`，必须携带最近一次响应的整数 `revision`。成功返回更新后的同一结构。一次只能写入一个操作，角色观察落盘后才向宿主提供事件 ID、时间和类别。
@@ -36,6 +46,9 @@
 | `discover` | 无 | 自主选择一个候选，申请资源 |
 | `provide` | `id, source, authorized: true, format, category, data` | 格式为 `txt / epub / html / pdf-text`，类别为 `fiction / paper / code / belief / other`，data 是 Base64 副本，按文件摘要去重 |
 | `story` | 无 | 创建 `id=story` 的存档 |
+| `external` | `title, source, save, authorized: true` | 登记手动剧情，`kind=story`、`format=manual-scene/v1` |
+| `observe` | `id, authorized: true, scene` | scene 含 `save, chapter, dialogue, options[], selected, next_save, final`，末幕填 `final: true` |
+| `uncertain / confirm_save` | `id`，核对时还需 `save, authorized: true` | 中止录入、人工核对后恢复 |
 | `step / pause / resume` | `id` | 推进一步、暂停或恢复 |
 | `reply` | `id, event_id, reply` | 保存用户独立观点 |
 | `draft` | `id, event_id, rating` | 创建本地草稿 |

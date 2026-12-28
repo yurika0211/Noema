@@ -58,6 +58,17 @@ details{margin:.65em 0}
       </div>
     </section>
     <small>灯織的看法由本地规则生成，不代表真实情感。资料类别由提供者标注，未经事实核验。讨论仅在此页记录，不发往聊天或外部平台。</small>
+    <section>
+      <details>
+        <summary>手动导入已观察的剧情</summary>
+        <p>只录入你已看到且获准保存的内容，每次一幕。存档编号是你填写的定位标识，使用 1 至 64 个英文字母、数字、短横线或下划线。</p>
+        <label>作品名称<input id="external-title" maxlength="100"></label>
+        <label>原作和版本（请勿填写密钥、账号或私人链接）<input id="external-source" maxlength="180"></label>
+        <label>起始存档编号<input id="external-save" maxlength="64"></label>
+        <label><input id="external-consent" type="checkbox"> 我有权在本机保存和讨论这些剧情</label>
+        <button id="external" type="button">登记手动剧情</button>
+      </details>
+    </section>
     <div id="works"></div>
   </div>
 </main>

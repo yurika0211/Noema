@@ -97,6 +97,28 @@ async function run() {
     control("你的评分").value = "8";
     await control("生成 Bangumi 本地草稿").onclick();
     assert.ok(control("Bangumi 本地草稿"));
+    dom["external-title"].value = "旧船票";
+    dom["external-source"].value = "合成测试";
+    dom["external-save"].value = "dock";
+    await dom.external.onclick();
+    assert.equal(last().action, "draft", "source needs permission");
+    dom["external-consent"].checked = true;
+    await dom.external.onclick();
+    assert.equal(last().action, "external");
+    await control("结果不明，停止录入").onclick();
+    control("已核对的当前存档").value = "dock";
+    control("我已在原作").checked = true;
+    await control("确认存档").onclick();
+    control("这一幕的存档编号").value = "dock";
+    control("章节或场景名").value = "码头";
+    control("台词").value = "几点了？";
+    control("实际可见的选项").value = "上船\n核对船票";
+    control("你实际选了哪").value = "上船";
+    control("下一存档编号").value = "deck";
+    control("我有权保存这些内容").checked = true;
+    await control("保存这幕").onclick();
+    assert.ok(control("你实际选择 · 上船"));
+    assert.ok(control("选项 · 上船 / 核对船票　灯織倾向 · 核对船票"));
   }
   for (const [url, opts] of calls) {
     assert.equal(url, "/v1/activity/");
