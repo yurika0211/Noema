@@ -102,12 +102,17 @@ func restore(dir *os.Root) (*archive, error) {
 		return nil, errInvalid
 	}
 	steps := 0
+	owners := map[string]*work{}
 	for _, w := range a.Works {
-		if w == nil || w.ID == "" || w.Total < len(w.Entries) || w.Total > maxChapters ||
+		if w == nil || w.ID == "" || (w.Format != manualFormat && w.Total < len(w.Entries)) || w.Total > maxChapters ||
 			(w.Status == "complete") != (w.Total > 0 && len(w.Entries) == w.Total) {
 			return nil, errInvalid
 		}
-		if w.Kind == "story" {
+		if w.Format == manualFormat {
+			if !w.validManual() {
+				return nil, errInvalid
+			}
+		} else if w.Kind == "story" {
 			save := "station/v1/1"
 			for _, e := range w.Entries {
 				if e.Location != save {
@@ -120,6 +125,9 @@ func restore(dir *os.Root) (*archive, error) {
 			if w.Save != save {
 				return nil, errInvalid
 			}
+		}
+		if !w.validReviews(owners) {
+			return nil, errInvalid
 		}
 		steps += len(w.Entries)
 	}
@@ -148,12 +156,23 @@ func (h *handler) transact(c *command) ([]byte, *work, error) {
 		return nil, nil, err
 	}
 	var observed *work
+	var download []byte
 	if c != nil {
 		if c.Revision == nil || *c.Revision != a.Revision {
 			return nil, nil, errConflict
 		}
 		before := a.Steps
-		if err := a.apply(dir, h.engine, *c); err != nil {
+		if c.Action == "export" {
+			w := a.find(c.ID)
+			if w == nil {
+				return nil, nil, errInvalid
+			}
+			var changed bool
+			download, changed, err = w.issue(*c)
+			if err != nil || !changed {
+				return download, nil, err
+			}
+		} else if err := a.apply(dir, h.engine, *c); err != nil {
 			return nil, nil, err
 		}
 		if a.Steps > before {
@@ -172,6 +191,10 @@ func (h *handler) transact(c *command) ([]byte, *work, error) {
 		if err := replace(dir, stateFile, data); err != nil {
 			return nil, nil, err
 		}
+	}
+	// No attachment leaves the handler until the receipt is durable.
+	if download != nil {
+		return download, nil, nil
 	}
 	return data, observed, nil
 }
@@ -226,6 +249,9 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if observed != nil && h.observe != nil {
 		e := observed.Entries[len(observed.Entries)-1]
 		h.observe(e.ID, e.CreatedAt, observed.Kind)
+	}
+	if c != nil && c.Action == "export" {
+		w.Header().Set("Content-Disposition", `attachment; filename="noema-bangumi-local.json"`)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(data)

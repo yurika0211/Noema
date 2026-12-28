@@ -21,6 +21,12 @@ class Element {
     this.hidden = false;
     this.isConnected = true;
   }
+  click() {
+    assert.equal(this.tag, "a");
+    assert.equal(this.download, "noema-bangumi-local.json");
+    assert.equal(this.href, "blob:local");
+    downloads.push(blob);
+  }
   appendChild(node) { this.children.push(node); }
   replaceChildren() { this.children = []; }
   all() { return [this, ...this.children.flatMap((child) => child.all())]; }
@@ -28,15 +34,29 @@ class Element {
 const dom = Object.fromEntries(Array.from(html.matchAll(/id="([^"]+)"/g), ([, id]) => [id, new Element(id)]));
 let hide;
 const calls = [];
+const downloads = [];
+let blob;
+let tamper = false;
 const fixture = { revision: 0, steps: 0, works: [] };
 const secret = "activity-test-only";
 const sandbox = {
   document: { getElementById: (id) => dom[id], createElement: (tag) => new Element(tag) },
   window: { addEventListener(type, fn) { if (type === "pagehide") hide = fn; } },
-  AbortController, TextEncoder, btoa,
+  AbortController, TextEncoder, btoa, Blob,
+  URL: {
+    createObjectURL(data) { blob = data; return "blob:local"; },
+    revokeObjectURL() { blob = null; },
+  },
+  setTimeout(fn) { fn(); },
   async fetch(url, opts) {
     calls.push([url, opts]);
-    if (server) return fetch(server + url, opts);
+    if (server) {
+      const response = await fetch(server + url, opts);
+      if (tamper && response.headers.has("Content-Disposition")) {
+        return new Response((await response.text()) + "changed", { headers: response.headers });
+      }
+      return response;
+    }
     return { ok: true, json: async () => fixture };
   },
 };
@@ -97,6 +117,54 @@ async function run() {
     control("你的评分").value = "8";
     await control("生成 Bangumi 本地草稿").onclick();
     assert.ok(control("Bangumi 本地草稿"));
+    // The first chapter is historical. Only the latest draft can be exported.
+    assert.ok(!dom.works.all().some((n) => n.textContent === "生成脱敏预览"));
+    control("你的评分").value = "7";
+    await control("生成 Bangumi 本地草稿").onclick();
+    control("Bangumi 作品条目编号").value = "321";
+    await control("生成脱敏预览").onclick();
+    await control("取消此次预览").onclick();
+    control("Bangumi 作品条目编号").value = "123";
+    await control("生成脱敏预览").onclick();
+    const preview = dom.works.all().find((n) => n.tag === "pre").textContent;
+    assert.doesNotMatch(preview, /星星|深空|天文|原创测试|onerror|user_rating|另一段/);
+    assert.equal(JSON.parse(preview).author, "AI 角色灯織");
+    await control("确认并下载到本机").onclick();
+    assert.equal(last().action, "review", "consent required for download");
+    control("我已核对作品编号").checked = true;
+    await control("确认并下载到本机").onclick();
+    assert.equal(downloads.length, 1);
+    assert.equal(await downloads[0].text(), preview);
+    assert.equal(blob, null);
+    assert.ok(control("本机导出记录"));
+    control("我已核对作品编号").checked = true;
+    tamper = true;
+    await control("再次下载原文件").onclick();
+    assert.equal(downloads.length, 1, "changed attachment must never download");
+    assert.match(dom.status.textContent, /不一致/);
+    tamper = false;
+    dom["external-title"].value = "旧船票";
+    dom["external-source"].value = "合成测试";
+    dom["external-save"].value = "dock";
+    await dom.external.onclick();
+    assert.equal(last().action, "export", "source needs permission");
+    dom["external-consent"].checked = true;
+    await dom.external.onclick();
+    assert.equal(last().action, "external");
+    await control("结果不明，停止录入").onclick();
+    control("已核对的当前存档").value = "dock";
+    control("我已在原作").checked = true;
+    await control("确认存档").onclick();
+    control("这一幕的存档编号").value = "dock";
+    control("章节或场景名").value = "码头";
+    control("台词").value = "几点了？";
+    control("实际可见的选项").value = "上船\n核对船票";
+    control("你实际选了哪").value = "上船";
+    control("下一存档编号").value = "deck";
+    control("我有权保存这些内容").checked = true;
+    await control("保存这幕").onclick();
+    assert.ok(control("你实际选择 · 上船"));
+    assert.ok(control("选项 · 上船 / 核对船票　灯織倾向 · 核对船票"));
   }
   for (const [url, opts] of calls) {
     assert.equal(url, "/v1/activity/");

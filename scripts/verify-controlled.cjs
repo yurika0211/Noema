@@ -58,18 +58,27 @@ async function run() {
   page.setDefaultTimeout(12000);
   const errors = [];
   page.on("pageerror", err => errors.push(err.message));
+  let audits = 0;
+  page.on("request",r=>{if (r.url()===base+"/v1/avatar/") audits++;});
   await page.goto(base + "/");
   await page.locator("details.setup").last().locator("summary").click();
   await page.fill("#key", key);
   await page.click("#connect");
   await page.locator("#memory").waitFor();
+  assert.equal(audits,0);
+  const checked = page.waitForResponse(r=>r.url()===base+"/v1/avatar/");
+  await page.click("#avatar-check");
+  const audit = await checked;
+  assert.equal(audit.status(),200);
+  assert.deepEqual(await audit.json(),{status:"unavailable"});
+  assert.equal(await page.textContent("#avatar-status"),"Live2D 待资产，当前使用剪影。");
   async function send(text,n) {
     await page.fill("#draft", text);
     await page.click("#send");
     await page.getByText("receipt-" + n, {exact:true}).waitFor();
     await page.locator("#stop").waitFor({state:"hidden"});
   }
-  for (const route of ["calls/","approval/","inspector/erase/preview"]) {
+  for (const route of ["calls/","approval/","inspector/erase/preview","avatar/"]) {
     const res = await fetch(base + "/v1/" + route + "?access_token=" + key);
     assert.equal(res.status,401);
   }
@@ -211,6 +220,7 @@ async function run() {
   assert.equal((await api("approval/")).pending.length,1);
   const erase = "inspector/erase/";
   const session_id = source.session_id;
+  assert.equal(audits,1);
   // Changing the destination must invalidate the old hello immediately.
   const leaked = [];
   page.on("request",r=>{ if (r.url().includes("/v1/inspector/")) leaked.push(r.url()); });
@@ -220,6 +230,8 @@ async function run() {
   await page.evaluate(()=>document.querySelector("#load-memory").click());
   await page.waitForFunction(()=>document.querySelector("#memory").hidden);
   assert.equal(leaked.length,0);
+  assert.equal(await page.isDisabled("#avatar-check"),true);
+  assert.equal(audits,1);
   await page.close();
   const preview = await api(erase+"preview",{session_id});
   await api(erase+"confirm",{session_id,confirm:session_id,token:preview.token});

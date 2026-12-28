@@ -8,6 +8,7 @@ import (
 
 	"github.com/yurika0211/Noema/internal/activity"
 	"github.com/yurika0211/Noema/internal/approval"
+	"github.com/yurika0211/Noema/internal/avatar"
 	"github.com/yurika0211/Noema/internal/calls"
 	"github.com/yurika0211/Noema/internal/decisions"
 	"github.com/yurika0211/Noema/internal/transport"
@@ -27,6 +28,15 @@ func configureProduct(ctx context.Context, stateDir string, srv *transport.Serve
 	if err != nil {
 		return fmt.Errorf("open story review: %w", err)
 	}
+	assets, err := avatar.Open(os.Getenv("NOEMA_AVATAR_DIR"), os.Getenv("NOEMA_AVATAR_SHA256"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "component=avatar status=untrusted using=silhouette")
+		assets, err = avatar.Open("", "")
+		if err != nil {
+			return err
+		}
+	}
+	srv.Avatar = assets
 	srv.Stories = stories
 	srv.OnErase = func(session string) error {
 		if err := stories.CancelSession(session); err != nil {
