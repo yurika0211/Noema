@@ -104,7 +104,7 @@ cp local.properties.example local.properties   # 填 sdk.dir
 
 WebSocket 地址默认指向当前页面所在的服务，路径为 `/v1/ws`。输入后端的 `NOEMA_BIND_KEY` 后点「连接」。内置页经 WebSocket 子协议传递密钥，不写入 URL 或本地存储。旧版查询参数仅兼容 `/v1/ws` 与 `/v1/capabilities`。新接口只接收 `Authorization: Bearer <key>`。
 
-对话和剧场共用一个 session，切换时只改变布局。刷新后再次输入密钥，客户端带上保存的 session 和 `last_seq` 请求增量重放，不重复提交聊天。页脚提供 `/activity` 作品手记和 `/decisions` 本地约定。诊断页可进入 `/inspector` 检查账本。各页需重新输入密钥。
+对话和剧场共用一个 session，分开保留尚未发送的草稿。切换时清空事实选择。剧场回合在 Noema 账本内标为虚构。默认 SDK 仍会沿用自身会话历史，只有受控模式会隔离模型请求中的过往台词。刷新后再次输入密钥，客户端带上保存的 session 和 `last_seq` 请求增量重放，不重复提交聊天。页脚提供 `/activity` 作品手记和 `/decisions` 本地约定。诊断页可进入 `/inspector` 检查账本。各页需重新输入密钥。
 
 `apps/web/app_test.js` 覆盖发送、停止、游标恢复、旧连接隔离、重复正文和错误后恢复。浏览器及真实二进制的复测方法见[路线矩阵](docs/roadmap.md)。
 

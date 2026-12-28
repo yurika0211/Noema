@@ -13,9 +13,10 @@ function mount() {
     }};
   }
   const synth = {
-    addEventListener() {},
+    addEventListener(type, fn) { this[type] = fn; },
     getVoices: () => [{lang: "zh-CN", localService: false}, {lang: "zh-TW", localService: true}],
-    speak(u) { this.current = u; },
+    count: 0,
+    speak(u) { this.current = u; this.count++; },
     cancel() { this.current = null; },
   };
   let state = {state: "idle", max_seconds: 300, max_turns: 20, turn: 0, invitation: {
@@ -94,6 +95,7 @@ test("unlock, explicit admission, local-only TTS, interruption and hangup", asyn
   assert.deepEqual(r.find(q=>q.url.endsWith("playback")).body,{call_id:"A",turn:2,result:"done"});
   await n.hangup.click();
   assert.equal(n.controls.hidden,true);
+  assert.equal(n.voice.checked,false);
   assert.equal(n.captions.textContent,"");
   assert.match(n.state.textContent,/已挂断/);
   n.lock.click();
@@ -115,4 +117,70 @@ test("locking invalidates pending responses and pending credentials", async () =
   await pending;
   assert.equal(nodes.panel.hidden,true);
   assert.equal(nodes.status.textContent,"");
+});
+
+async function withVoice() {
+  const client = mount();
+  const n = client.nodes;
+  n.key.value = "synthetic";
+  await n.unlock.submit();
+  n.seconds.value = "30";
+  await n.start.submit();
+  assert.equal(n.voice.checked, false);
+  n.voice.checked = true;
+  return client;
+}
+
+test("revocation before speech is sticky for that turn and keeps captions", async () => {
+  const {nodes:n, requests, synth} = await withVoice();
+  const playing = n.hello.click();
+  n.voice.checked = false;
+  n.voice.change();
+  n.voice.checked = true;
+  n.voice.change();
+  await playing;
+  assert.equal(synth.count, 0);
+  assert.match(n.captions.textContent, /本地/);
+  assert.deepEqual(requests.filter(r => r.url.endsWith("interrupt")).map(r => r.body),
+    [{call_id:"A", turn:1}]);
+  assert.equal(requests.some(r => r.url.endsWith("playback")), false);
+  const next = n.continue.click();
+  await new Promise(setImmediate);
+  assert.equal(synth.count, 1);
+  await synth.current.onend();
+  await next;
+});
+
+test("unchecking or losing the local voice stops playback and ignores late completion", async () => {
+  for (const removeVoice of [false, true]) {
+    const {nodes:n, requests, synth} = await withVoice();
+    const playing = n.hello.click();
+    await new Promise(setImmediate);
+    const late = synth.current.onend;
+    if (removeVoice) {
+      synth.getVoices = () => [{lang:"zh-CN", localService:false}];
+      synth.voiceschanged();
+      assert.equal(n.voice.disabled, true);
+    } else {
+      n.voice.checked = false;
+      n.voice.change();
+    }
+    assert.equal(n.voice.checked, false);
+    assert.equal(synth.current, null);
+    await late();
+    await playing;
+    assert.equal(requests.some(r => r.url.endsWith("playback")), false);
+    assert.deepEqual(requests.find(r => r.url.endsWith("interrupt")).body, {call_id:"A", turn:1});
+    assert.equal(n.hello.disabled, false);
+  }
+});
+
+test("another device replacing a call cannot inherit the local voice opt-in", async () => {
+  const {nodes:n, sandbox} = await withVoice();
+  sandbox.fetch = async () => ({ok:true, json:async () => ({
+    state:"listening", call_id:"B", session_id:"session-B", turn:0, remaining_ms:30000,
+  })});
+  await n.refresh.click();
+  assert.equal(n.voice.checked, false);
+  assert.match(n.source.textContent, /session-B/);
 });

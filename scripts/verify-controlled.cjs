@@ -139,6 +139,11 @@ async function run() {
   assert.ok(!JSON.stringify(seen[2]).includes("canary-selected"));
   await page.click("#mode-gal");
   assert.equal(await page.locator("#memory").isVisible(), false);
+  await page.fill("#draft","unsubmitted-scene");
+  await page.click("#mode-chat");
+  assert.equal(await page.inputValue("#draft"),"");
+  await page.click("#mode-gal");
+  assert.equal(await page.inputValue("#draft"),"unsubmitted-scene");
   await page.check("#review-draft");
   await send("fiction-only",4);
   assert.equal(await page.isChecked("#review-draft"),false);
@@ -215,6 +220,17 @@ async function run() {
   assert.equal((await api("approval/")).pending.length,1);
   const erase = "inspector/erase/";
   const session_id = source.session_id;
+  assert.equal(audits,1);
+  // Changing the destination must invalidate the old hello immediately.
+  const leaked = [];
+  page.on("request",r=>{ if (r.url().includes("/v1/inspector/")) leaked.push(r.url()); });
+  await page.fill("#ws","wss://example.invalid/v1/ws");
+  await page.fill("#key","different-synthetic-key");
+  assert.equal(await page.isVisible("#memory"),false);
+  await page.evaluate(()=>document.querySelector("#load-memory").click());
+  await page.waitForFunction(()=>document.querySelector("#memory").hidden);
+  assert.equal(leaked.length,0);
+  assert.equal(await page.isDisabled("#avatar-check"),true);
   assert.equal(audits,1);
   await page.close();
   const preview = await api(erase+"preview",{session_id});

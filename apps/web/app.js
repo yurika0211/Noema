@@ -33,6 +33,30 @@ const reviewOption = document.querySelector("#review-option");
 const reviewDraft = document.querySelector("#review-draft");
 let reviewAvailable = false;
 let inTheatre = false;
+const drafts = { chat: "", theatre: "" };
+let boundKey = "";
+function clearDrafts() {
+  drafts.chat = drafts.theatre = draftEl.value = "";
+}
+function connectionEdited() {
+  resetSelection(true);
+  boundKey = "";
+  if (!socket) return;
+  const previous = socket;
+  socket = null;
+  previous.close();
+  finishTurn();
+  clearDrafts();
+  setStatus("连接设置已更改，请重新连接");
+}
+function currentConnection() {
+  try {
+    return Boolean(socket && socket.readyState === WebSocket.OPEN && boundKey &&
+      keyInput.value.trim() === boundKey && connectionURL().href === endpoint);
+  } catch { return false; }
+}
+keyInput.addEventListener("input", connectionEdited);
+wsInput.addEventListener("input", connectionEdited);
 let memoryAvailable = false;
 const memoryPanel = document.querySelector("#memory");
 const facts = document.querySelector("#facts");
@@ -49,14 +73,14 @@ function selectedFacts() {
   return Array.from(facts.querySelectorAll("input:checked"), el => el.ref);
 }
 if (memoryPanel) {
-  keyInput.addEventListener("input", () => resetSelection());
   document.querySelector("#load-memory").addEventListener("click", async () => {
     resetSelection();
+    if (!memoryAvailable || memoryPanel.hidden || !currentConnection()) return;
     const version = selectionVersion;
     try {
       const groups = await Promise.all(["user", "character"].map(async subject => {
         const res = await fetch("/v1/inspector/records?namespace=memory&subject_id=" + subject, {
-          headers: { Authorization: "Bearer " + keyInput.value.trim() }, redirect: "error", cache: "no-store"
+          headers: { Authorization: "Bearer " + boundKey }, redirect: "error", cache: "no-store"
         });
         if (!res.ok) throw Error();
         return (await res.json()).records || [];
@@ -218,6 +242,7 @@ function connect() {
     if (same && sessionId) url.searchParams.set("session", sessionId);
     mine = new WebSocket(url, [PROTOCOL, bindProtocol(keyInput.value.trim())]);
     if (!same) {
+      clearDrafts();
       endpoint = url.href;
       sessionId = "";
       lastSeq = 0;
@@ -230,6 +255,7 @@ function connect() {
     return;
   }
   globalThis.noemaAvatar?.connect(endpoint);
+  boundKey = keyInput.value.trim();
   socket = mine;
   if (previous) previous.close();
   finishTurn();
@@ -247,6 +273,7 @@ function connect() {
     if (socket !== mine) return;
     resetSelection(true);
     globalThis.noemaAvatar?.reset();
+    boundKey = "";
     setStatus("已断开");
     finishTurn();
   });
@@ -264,6 +291,9 @@ function onFrame(raw) {
     sessionId = "";
     lastSeq = 0;
     seen.clear();
+    clearDrafts();
+    resetSelection(true);
+    globalThis.noemaAvatar?.reset();
     finishTurn();
     logEl.replaceChildren();
     if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(FRAMES);
@@ -284,7 +314,7 @@ function onFrame(raw) {
   const helloSession = env.payload && env.payload.session_id;
   if (env.type === "hello" && helloSession) {
     sessionId = helloSession;
-    if (memoryPanel) {
+    if (memoryPanel && currentConnection()) {
       const url = new URL(endpoint);
       const sameOrigin = url.host === location.host && url.protocol === (location.protocol === "https:" ? "wss:" : "ws:");
       reviewAvailable = sameOrigin;
@@ -369,7 +399,11 @@ stopBtn.addEventListener("click", () => {
 });
 
 function setMode(gal) {
-  if (inTheatre !== gal) resetSelection();
+  if (inTheatre !== gal) {
+    drafts[inTheatre ? "theatre" : "chat"] = draftEl.value;
+    draftEl.value = drafts[gal ? "theatre" : "chat"];
+    resetSelection();
+  }
   inTheatre = gal;
   if (reviewOption) reviewOption.hidden = !gal || !reviewAvailable;
   if (memoryPanel) memoryPanel.hidden = gal || !memoryAvailable;

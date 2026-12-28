@@ -211,7 +211,7 @@ func TestCrossDeviceControl(t *testing.T) {
 }
 
 func TestStopWhilePlaying(t *testing.T) {
-	for _, reason := range []string{"revoked", "cleared", "time_limit", "shutdown", "tts_failed"} {
+	for _, reason := range []string{"revoked", "hung_up", "time_limit", "shutdown", "tts_failed"} {
 		t.Run(reason, func(t *testing.T) {
 			x := newRig(t)
 			budget := 30
@@ -225,8 +225,12 @@ func TestStopWhilePlaying(t *testing.T) {
 			switch reason {
 			case "revoked":
 				x.request(x.b, "DELETE", "/decisions/", "", 200, nil)
-			case "cleared":
-				x.request(x.b, "DELETE", "/calls/", "", 200, nil)
+			case "hung_up":
+				x.request(x.b, "DELETE", "/calls/", "", 409, nil)
+				if v := x.state(); v.CallID != id || v.State != "speaking" {
+					t.Fatal("stale clear ended new call", v)
+				}
+				x.post("hangup", fmt.Sprintf(`{"call_id":%q}`, id), 200)
 			case "shutdown":
 				x.cancel()
 			case "tts_failed":
@@ -234,7 +238,7 @@ func TestStopWhilePlaying(t *testing.T) {
 			}
 			s.terminal("ended", reason)
 			v := x.state()
-			if v.CallID != "" || v.Source != "" || (reason != "cleared" && v.Reason != reason) {
+			if v.CallID != "" || v.Source != "" || v.Reason != reason {
 				t.Fatal(v)
 			}
 		})

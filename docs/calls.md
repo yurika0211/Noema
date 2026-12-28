@@ -1,6 +1,6 @@
 # 通话演练
 
-用同一台 Noema 的两个浏览器或 HTTP 客户端，可以验证从邀请、接通到中途打断和挂断的全过程。识别输入、回答和字幕时长使用预设样本。没有麦克风、外呼、真实 ASR、模型回答、电话网络或音频上传。可选择让浏览器已安装的本地中文语音朗读合成回答。默认静音。
+用同一台 Noema 的两个浏览器或 HTTP 客户端，可以验证从邀请、接通到中途打断和挂断的全过程。识别输入、回答和字幕时长使用预设样本。没有麦克风、外呼、真实 ASR、模型回答、电话网络或音频上传。可选择让浏览器已安装的本地中文语音朗读合成回答。每次接通默认静音。识别或播放期间取消朗读会立即生效，重新勾选只影响下一轮。
 
 ## 从 Web 使用
 
@@ -29,7 +29,7 @@
 | `POST /playback` | 仅本机朗读模式接受 `{"call_id":"…","turn":1,"result":"done"}` 或 `failed`，仅限本轮。 |
 | `POST /interrupt` | `{"call_id":"…","turn":1}`，回到等待输入。过期指令不会打断下一轮。 |
 | `POST /hangup` | `{"call_id":"…"}`，立即挂断。 |
-| `DELETE /` | 结束并清除本模块状态，邀请仍保持已使用。 |
+| `DELETE /` | 仅清除已结束的状态，邀请仍保持已使用。通话中返回 409，必须用当前 call_id 明确挂断。 |
 
 状态为 `idle`、`listening`、`recognizing`、`speaking` 或 `ended`。仅 `/turn` 返回 NDJSON 流。每行有 `turn` 和 `type`。正常顺序为 `recognizing`、`recognized`、`speech`、`done`，中间两帧附 `text`。中断终帧为 `interrupted` 或携带 `reason` 的 `ended`。浏览器只在用户勾选且存在 `localService` 中文声音时提交 `local_voice: true`。
 
