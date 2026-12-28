@@ -229,6 +229,7 @@ function connect() {
     setNote("请核对密钥和 WebSocket 地址，地址不能含参数。", true);
     return;
   }
+  globalThis.noemaAvatar?.connect(endpoint);
   socket = mine;
   if (previous) previous.close();
   finishTurn();
@@ -245,6 +246,7 @@ function connect() {
   socket.addEventListener("close", () => {
     if (socket !== mine) return;
     resetSelection(true);
+    globalThis.noemaAvatar?.reset();
     setStatus("已断开");
     finishTurn();
   });
@@ -293,7 +295,10 @@ function onFrame(raw) {
   }
   persist();
   const text = env.payload && (env.payload.text || env.payload.error || "");
-  if (env.type === "hello") setStatus("已连接 · " + (sessionId || "未分配"));
+  if (env.type === "hello") {
+    globalThis.noemaAvatar?.hello(env.payload?.character_id);
+    setStatus("已连接 · " + (sessionId || "未分配"));
+  }
   if (env.type === "story_review" && env.client_request_id === requestId) {
     setNote(env.payload?.pending ? "已送至共写审稿，等待你确认。" : "未能提交预览，请核对原稿和审批记录。", !env.payload?.pending);
   }

@@ -135,7 +135,7 @@ details.setup summary::-webkit-details-marker{display:none}
 button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--noema-accent);outline-offset:2px}
 .foot{display:flex;flex-wrap:wrap;gap:var(--space-block)}
 .foot a{font-size:13px;line-height:2;color:var(--noema-accent);text-decoration:underline;text-underline-offset:3px}
-.bubble,.work{overflow-wrap:anywhere}
+.bubble,.work,#avatar-status{overflow-wrap:anywhere}
 </style>
 <link rel="stylesheet" href="/tokens.css">
 </head>
@@ -196,6 +196,10 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
       <label>密钥<input id="key" type="password" autocomplete="off" size="16"></label>
       <button id="connect" type="button">连接</button>
     </div>
+    <div class="bar">
+      <button type="button" id="avatar-check" disabled>核对本地角色包</button>
+      <span id="avatar-status" role="status">Live2D 待资产，当前使用剪影。</span>
+    </div>
     <p class="aside">连接不会写入记忆。作品手记和提醒在本机服务端保存，打开后需单独输入密钥。</p>
   </details>
   <footer class="foot">
@@ -206,6 +210,7 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
     <a href="/trace">诊断</a>
   </footer>
 </div>
+<script src="avatar.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
