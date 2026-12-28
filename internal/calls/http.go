@@ -78,10 +78,13 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var status int
 	switch route {
 	case "DELETE /":
-		if c != nil {
-			c.end("cleared")
+		// An ended screen can go stale while a second client connects.
+		// Only hangup with the current call ID may end an active call.
+		if c != nil && c.reason == "" {
+			status = http.StatusConflict
+		} else {
+			s.call = nil
 		}
-		s.call = nil
 	case "POST /start":
 		status = s.start(start.ID, start.Seconds)
 	case "POST /hangup":
