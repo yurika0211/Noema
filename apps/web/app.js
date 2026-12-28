@@ -258,6 +258,17 @@ function onFrame(raw) {
   let env;
   try { env = JSON.parse(raw); } catch { setNote("无法解析的帧", true); return; }
   if (!env || typeof env !== "object") return;
+  if (env.type === "error" && env.payload?.error === "session revoked" && sessionId && env.session_id === sessionId) {
+    sessionId = "";
+    lastSeq = 0;
+    seen.clear();
+    finishTurn();
+    logEl.replaceChildren();
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(FRAMES);
+    persist();
+    setNote("原会话已停用，再次连接将新建会话。", true);
+    return;
+  }
   rememberFrame(env);
   if (env.event_id && seen.has(env.event_id)) return;
   if (env.event_id) seen.add(env.event_id);

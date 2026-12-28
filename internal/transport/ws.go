@@ -22,6 +22,7 @@ import (
 	"github.com/yurika0211/Noema/internal/eventlog"
 	"github.com/yurika0211/Noema/internal/observe"
 	"github.com/yurika0211/Noema/internal/protocol"
+	"github.com/yurika0211/Noema/internal/revocation"
 )
 
 const maxFrameBytes = 8_000_000
@@ -104,6 +105,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/v1/capabilities", s.handleCapabilities)
 	mux.HandleFunc("/v1/ws", s.handleWS)
 	if s.Ledger != nil {
+		s.registerErasure(mux)
 		mux.Handle("/v1/inspector/", http.StripPrefix("/v1/inspector", estuary.Inspector(s.Ledger)))
 	}
 	if s.Stories != nil {
@@ -214,6 +216,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 		sessionID = id
 	}
+
+	release, err := s.Log.AcquireSession(sessionID)
+	if err != nil {
+		reason := "session unavailable"
+		if errors.Is(err, revocation.ErrRevoked) {
+			reason = "session revoked"
+		}
+		_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, SessionID: sessionID, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: reason})})
+		return
+	}
+	defer release()
 
 	helloPayload, _ := json.Marshal(protocol.HelloPayload{
 		SessionID:    sessionID,
@@ -391,9 +404,14 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 		s.Observe.Finish(turn, "error", errClass(err))
 		return "", err
 	}
+	release, err := s.Log.AcquireSession(sessionID)
+	if err != nil {
+		return "", err
+	}
 	s.turns.Add(1)
 	go func() {
 		defer s.turns.Done()
+		defer release()
 		s.forward(ctx, conn, sessionID, runID, env.ClientRequestID, body, base, events)
 	}()
 	return runID, nil

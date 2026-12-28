@@ -109,9 +109,7 @@ func (l *Ledger) Revise(in RevisionRequest) (Record, error) {
 		}
 		switch action {
 		case "delete":
-			r = Record{SubjectID: r.SubjectID, Namespace: r.Namespace, EventID: r.EventID,
-				CreatedAt: r.CreatedAt, ValidFrom: r.ValidFrom, Revision: r.Revision,
-				ConsentGeneration: r.ConsentGeneration + 1, Status: Deleted}
+			r = tombstone(r)
 		case "correct":
 			payload := map[string]any{"text": in.Text}
 			for _, k := range []string{"role", "run_id"} {

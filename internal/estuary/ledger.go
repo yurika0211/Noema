@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yurika0211/Noema/internal/revocation"
 )
 
 // 稳定主体。session_id 是连续对话，不是主体。
@@ -97,6 +99,7 @@ type Ledger struct {
 	index          *Index
 	indexDirty     bool
 	nextTransition time.Time
+	revoked        map[string]revocation.Entry
 }
 
 // Open 打开或创建 stateDir 下的账本，并截掉无换行的崩溃残尾。
@@ -123,6 +126,15 @@ func Open(stateDir string) (*Ledger, error) {
 		return nil, fmt.Errorf("estuary: open ledger: %w", err)
 	}
 	led.file = file
+	// Recover withdrawals before any reader or index rebuild can see stale rows.
+	led.revoked, err = revocation.Read(abs)
+	if err == nil && len(led.revoked) > 0 {
+		err = led.eraseRevokedLocked()
+	}
+	if err != nil {
+		_ = led.Close()
+		return nil, err
+	}
 	return led, nil
 }
 
@@ -195,6 +207,11 @@ func (l *Ledger) Append(rec Record) (Record, error) {
 }
 
 func (l *Ledger) appendLocked(rec Record) (Record, error) {
+	if rec.SessionID != "" && len(l.revoked) != 0 {
+		if _, ok := l.revoked[revocation.Digest(rec.SessionID)]; ok {
+			return Record{}, revocation.ErrRevoked
+		}
+	}
 	if _, exists := l.positions[rec.key()]; exists {
 		return Record{}, errConflict
 	}

@@ -203,3 +203,13 @@ const live = opened;
 listeners["connect:click"]();
 assert.equal(opened,live);
 assert.doesNotMatch(JSON.stringify(store), /leak/);
+
+// A revoked session must not get stuck in a reconnect loop.
+nodes["#log"].replaceChildren = () => { log.children.length = 0; };
+opened.handlers.message({data:JSON.stringify({type:"error",session_id:"sess-web",payload:{error:"session revoked"}})});
+assert.match(note.textContent,/新建会话/);
+const cleared = JSON.parse(store["noema.web.sample.v1"]);
+assert.equal(cleared.sessionId,"");
+assert.equal(cleared.lastSeq,0);
+assert.deepEqual(cleared.seen,[]);
+assert.equal(log.children.length,0);
