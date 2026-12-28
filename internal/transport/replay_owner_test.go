@@ -96,6 +96,9 @@ func TestStreamingReplayDoesNotTransferCancellation(t *testing.T) {
 			default:
 			}
 			eng.original <- engine.RunEvent{Type: engine.EventDone, Content: "finished"}
+			// The native producer closes its channel after the terminal frame.
+			// Session erasure must wait for that cleanup before releasing the lease.
+			close(eng.original)
 			if done := readEnv(t, a); done.Type != protocol.TypeDone || done.RunID != first.RunID {
 				t.Fatal(done)
 			}
