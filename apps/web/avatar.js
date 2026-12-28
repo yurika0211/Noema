@@ -4,7 +4,6 @@ globalThis.noemaAvatar = (() => {
   const button = document.querySelector("#avatar-check");
   const status = document.querySelector("#avatar-status");
   const key = document.querySelector("#key");
-  const ws = document.querySelector("#ws");
   const fallback = "Live2D 待资产，当前使用剪影。";
   let generation = 0;
   let awaitingHello = false;
@@ -30,8 +29,6 @@ globalThis.noemaAvatar = (() => {
     button.disabled = false;
   }
 
-  key.addEventListener("input", reset);
-  ws.addEventListener("input", reset);
   button.addEventListener("click", async () => {
     if (button.disabled || !key.value.trim()) return;
     const current = ++generation;

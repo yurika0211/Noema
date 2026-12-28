@@ -39,6 +39,7 @@ function clearDrafts() {
   drafts.chat = drafts.theatre = draftEl.value = "";
 }
 function connectionEdited() {
+  globalThis.noemaAvatar?.reset();
   resetSelection(true);
   boundKey = "";
   if (!socket) return;
