@@ -1,0 +1,171 @@
+// Node 22, Playwright Chromium and a built bin/noema. Loopback-only, synthetic.
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+const { spawn } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
+const { once } = require("node:events");
+const http = require("node:http");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "noema-controlled-"));
+const key = randomUUID();
+const seen = [];
+const fixture = http.createServer(async (req, res) => {
+  if (req.url !== "/v1/chat/completions" || req.headers.authorization !== "Bearer synthetic") {
+    res.writeHead(403).end(); return;
+  }
+  let data = "";
+  for await (const chunk of req) data += chunk;
+  seen.push(JSON.parse(data));
+  const choices = [{ delta: { content: "receipt-" + seen.length }, finish_reason:"stop" }];
+  res.writeHead(200, {"Content-Type": "text/event-stream"});
+  res.end("data: " + JSON.stringify({choices}) + "\n\ndata: [DONE]\n\n");
+});
+let proc, browser, base;
+async function api(route, data) {
+  const res = await fetch(base + "/v1/" + route, {
+    method: data ? "POST" : "GET", redirect: "error",
+    headers: {Authorization:"Bearer " + key, "Content-Type":"application/json"},
+    body: data && JSON.stringify(data)
+  });
+  assert.equal(res.status, 200, route);
+  return res.json();
+}
+async function run() {
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  proc = spawn("./bin/noema", ["-listen", "127.0.0.1:0"], {
+    env: {
+      PATH:process.env.PATH, HOME:root, GOMAXPROCS:"2", NOEMA_BIND_KEY:key,
+      NOEMA_STATE_DIR:path.join(root,"state"), NOEMA_HOME:path.join(root,"home"),
+      NOEMA_ENGINE:"controlled", NOEMA_MODEL:"fixture", NOEMA_API_KEY:"synthetic",
+      NOEMA_API_BASE:"http://127.0.0.1:" + fixture.address().port + "/v1"
+    }, stdio:["ignore","pipe","inherit"]
+  });
+  let log = "";
+  for await (const part of proc.stdout.iterator({destroyOnReturn:false})) {
+    log += part.toString();
+    const match = log.match(/listen=(127\.0\.0\.1:\d+)/);
+    if (match) {base = "http://" + match[1];break;}
+  }
+  assert.ok(base);
+  const caps = await api("capabilities");
+  assert.ok(caps.controlled_memory && caps.host_context && !caps.approval_resolution);
+  browser = await chromium.launch({headless:true});
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on("pageerror", err => errors.push(err.message));
+  await page.goto(base + "/");
+  await page.locator("details.setup").last().locator("summary").click();
+  await page.fill("#key", key);
+  await page.click("#connect");
+  await page.locator("#memory").waitFor();
+  async function send(text,n) {
+    await page.fill("#draft", text);
+    await page.click("#send");
+    await page.getByText("receipt-" + n, {exact:true}).waitFor();
+    await page.locator("#stop").waitFor({state:"hidden"});
+  }
+  await send("canary-selected", 1);
+  const {records} = await api("inspector/records?namespace=event&subject_id=user");
+  const source = records[0];
+  const ref = {subject_id:"user",event_id:source.event_id,revision:source.revision};
+  await api("inspector/project", {...ref,claim:"fact"});
+  await page.click("#memory summary");
+  async function select() {
+    await page.click("#load-memory");
+    await page.locator("#facts input").check();
+  }
+  await select();
+  await send("current-input",2);
+  assert.equal(await page.locator("#facts input").count(),0);
+  assert.deepEqual(seen[1].messages.at(-1), {role:"user",content:"current-input"});
+  assert.equal(seen[1].tools,undefined);
+  const snap = JSON.parse(seen[1].messages[2].content);
+  assert.equal(snap.quoted_facts[0].source,source.event_id);
+  assert.equal(snap.quoted_facts[0].text,"canary-selected");
+  assert.equal(snap.quoted_facts[0].subject,"user");
+  await select();
+  await api("inspector/revise", {...ref, namespace:"event",action:"delete"});
+  await page.fill("#draft","stale");
+  await page.click("#send");
+  await page.locator("#note").filter({hasText:"revoked"}).waitFor();
+  assert.equal(seen.length,2);
+  await send("after-withdrawal",3);
+  assert.ok(!JSON.stringify(seen[2]).includes("canary-selected"));
+  await page.click("#mode-gal");
+  assert.equal(await page.locator("#memory").isVisible(), false);
+  await page.fill("#draft","unsubmitted-scene");
+  await page.click("#mode-chat");
+  assert.equal(await page.inputValue("#draft"),"");
+  await page.click("#mode-gal");
+  assert.equal(await page.inputValue("#draft"),"unsubmitted-scene");
+  await send("fiction-only",4);
+  const scene = (await api("inspector/records?namespace=event&subject_id=user")).records.find(r=>r.payload.text==="fiction-only");
+  assert.equal(scene.provenance.domain,"fictional_scene");
+  const peer = (await api("inspector/records?namespace=event&subject_id=character")).records.find(r=>r.event_id===scene.event_id);
+  assert.equal(peer.provenance.domain,"fictional_scene");
+  assert.equal(peer.event_id,scene.event_id);
+  assert.equal(JSON.parse(seen[3].messages[2].content).domain,"fictional_scene");
+  const {record} = await api("inspector/project", {
+    subject_id:"user",event_id:scene.event_id,revision:scene.revision,claim:"fact"
+  });
+  assert.equal(record.provenance.domain,"fictional_scene");
+  assert.deepEqual((await api("inspector/recall", {subject_id:"user",namespace:"memory",query:"fiction-only"})).records,[]);
+  await page.click("#mode-chat");
+  await page.click("#load-memory");
+  await page.locator("#facts").filter({hasText:"还没有"}).waitFor();
+  assert.equal(await page.locator("#facts input").count(),0);
+  await send("back-in-chat",5);
+  assert.ok(!JSON.stringify(seen[4]).includes("fiction-only"));
+  assert.ok(!JSON.stringify(seen[4]).includes("canary-selected"));
+  // A second client explicitly requests a full replay, then tries to select
+  // the fictional projection by ID. Neither may cause another model call.
+  const replay = await page.evaluate(async ({key,session,record}) => {
+    const ws = new WebSocket("ws://" + location.host + "/v1/ws?session=" + encodeURIComponent(session),
+      ["noema.v1","noema.bind." + btoa(key).replaceAll("=","")]);
+    return new Promise((resolve,reject) => {
+      const timer = setTimeout(() => {ws.close();reject(Error("replay timeout"));},5000);
+      const events = [];
+      ws.onmessage = ({data}) => {
+        const e = JSON.parse(data);
+        if (e.type === "hello") ws.send(JSON.stringify({type:"replay",payload:{last_seq:0}}));
+        else if (e.type === "replay_complete") {
+          const {subject_id,event_id,revision,consent_generation} = record;
+          ws.send(JSON.stringify({type:"chat",client_request_id:"forbidden",payload:{
+            message:"try-fiction",memory:[{subject_id,event_id,revision,consent_generation}]
+          }}));
+        } else if (e.client_request_id === "forbidden") {
+          clearTimeout(timer);ws.close();resolve({events,error:e.payload.error});
+        } else events.push(e);
+      };
+    });
+  },{key,session:scene.session_id,record});
+  assert.match(replay.error,/revoked/);
+  assert.equal(replay.events.filter(e => e.type === "done").length,5);
+  assert.ok(replay.events.some(e => e.payload?.text === "receipt-4"));
+  assert.ok(!JSON.stringify(replay.events).includes("canary-selected"));
+  assert.equal(seen.length,5);
+  // Changing the destination must invalidate the old hello immediately.
+  const leaked = [];
+  page.on("request",r=>{ if (r.url().includes("/v1/inspector/")) leaked.push(r.url()); });
+  await page.fill("#ws","wss://example.invalid/v1/ws");
+  await page.fill("#key","different-synthetic-key");
+  assert.equal(await page.isVisible("#memory"),false);
+  await page.evaluate(()=>document.querySelector("#load-memory").click());
+  await page.waitForFunction(()=>document.querySelector("#memory").hidden);
+  assert.equal(leaked.length,0);
+  assert.deepEqual(errors,[]);
+  console.log("PASS controlled: browser + real Lucky loop + local SSE, five model calls, five replayed completions, stale + fictional selections blocked");
+}
+run().catch(e => {console.error(e);process.exitCode=1;}).finally(async () => {
+  await browser?.close();
+  if (proc && proc.exitCode === null && !proc.signalCode) {
+    const done = once(proc,"exit");
+    proc.kill("SIGTERM");await done;
+  }
+  fixture.close();
+  fs.rmSync(root,{force:true,recursive:true});
+});

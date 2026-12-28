@@ -198,6 +198,16 @@ opened.handlers.message({data:JSON.stringify({type:"error",payload:{error:"faile
 assert.equal(buttons.send.hidden,false);
 assert.equal(buttons.stop.hidden,true);
 assert.equal(note.textContent,"failed");
+// An unsent fictional line must never become real-interaction evidence.
+nodes["#draft"].value = "chat-only";
+listeners["gal:click"]();
+assert.equal(nodes["#draft"].value,"");
+nodes["#draft"].value = "theatre-only";
+listeners["chat:click"]();
+assert.equal(nodes["#draft"].value,"chat-only");
+listeners["gal:click"]();
+assert.equal(nodes["#draft"].value,"theatre-only");
+listeners["chat:click"]();
 nodes["#ws"].value += "?access_token=leak";
 const live = opened;
 listeners["connect:click"]();

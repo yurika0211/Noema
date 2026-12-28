@@ -117,7 +117,7 @@ func (s *service) tick() {
 		}
 	}
 	for _, m := range s.data.Inbox {
-		if m.Answer == "pending" && now.Sub(m.At) >= inviteLifetime {
+		if (m.Answer == "pending" || m.Answer == "accept") && now.Sub(m.At) >= inviteLifetime {
 			s.runDue(now)
 			return
 		}

@@ -32,17 +32,19 @@ var upgrader = websocket.Upgrader{
 }
 
 type Server struct {
-	Addr        string
-	APIKey      string
-	CharacterID string
-	Engine      engine.Engine
-	Log         *eventlog.Store
-	Ledger      *estuary.Ledger
-	Observe     *observe.Logger
-	Activity    http.Handler
-	Decisions   http.Handler
-	OnChat      func(eventID string, at time.Time) error
-	Probe       bool
+	Addr          string
+	APIKey        string
+	CharacterID   string
+	Engine        engine.Engine
+	Log           *eventlog.Store
+	Ledger        *estuary.Ledger
+	Observe       *observe.Logger
+	Activity      http.Handler
+	Decisions     http.Handler
+	Relationship  func() string
+	OnSessionChat func(id, session string, at time.Time) error
+	OnChat        func(eventID string, at time.Time) error
+	Probe         bool
 
 	mu      sync.Mutex
 	httpSrv *http.Server
@@ -215,23 +217,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		Payload:     helloPayload,
 	})
 
-	var (
-		mu     sync.Mutex
-		runID  string
-		cancel context.CancelFunc
-	)
+	// Only this socket's read loop changes ownership. A replay can read a
+	// different socket's events, but never inherits its cancellation handle.
+	var runID, requestID string
+	var cancel context.CancelFunc
 	stopTurn := func() {
-		mu.Lock()
-		id := runID
-		c := cancel
-		runID = ""
-		cancel = nil
-		mu.Unlock()
-		if c != nil {
-			c()
-		}
-		if id != "" {
-			_ = s.Engine.CancelTurn(context.Background(), id)
+		if cancel != nil {
+			cancel()
+			_ = s.Engine.CancelTurn(context.Background(), runID)
+			cancel, runID, requestID = nil, "", ""
 		}
 	}
 	defer stopTurn()
@@ -256,6 +250,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		case protocol.TypeReplay:
 			s.replay(conn, sessionID, env)
 		case protocol.TypeCancel:
+			if cancel == nil || (env.ClientRequestID != "" && env.ClientRequestID != requestID) {
+				// This response is local to the caller. A false cancellation
+				// must never become a terminal event in the owner's replay.
+				_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, SessionID: sessionID, ClientRequestID: env.ClientRequestID, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "no matching turn on this connection"})})
+				continue
+			}
 			stopTurn()
 			out, _ := s.Log.Append(sessionID, protocol.Envelope{
 				Type:            protocol.TypeCancelled,
@@ -269,12 +269,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, SessionID: sessionID, ClientRequestID: env.ClientRequestID, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "probe mode: model turns disabled"})})
 				continue
 			}
-			stopTurn()
 			turnCtx, turnCancel := context.WithCancel(r.Context())
-			mu.Lock()
-			cancel = turnCancel
-			mu.Unlock()
-			id, err := s.startChat(turnCtx, conn, sessionID, env)
+			id, err := s.startChat(turnCtx, conn, sessionID, env, stopTurn)
 			if err != nil {
 				turnCancel()
 				out, _ := s.Log.Append(sessionID, protocol.Envelope{
@@ -287,9 +283,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				_ = writeJSON(conn, out)
 				continue
 			}
-			mu.Lock()
-			runID = id
-			mu.Unlock()
+			if id == "" {
+				turnCancel()
+				continue
+			}
+			cancel, runID, requestID = turnCancel, id, env.ClientRequestID
 		default:
 			_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: "unknown type"})})
 		}
@@ -324,7 +322,8 @@ func (s *Server) replay(conn *wsConn, sessionID string, env protocol.Envelope) {
 	})
 }
 
-func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, env protocol.Envelope) (string, error) {
+// startChat returns a run ID only for a newly started, locally owned turn.
+func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, env protocol.Envelope, stopPrevious func()) (string, error) {
 	var body protocol.ChatPayload
 	if err := json.Unmarshal(env.Payload, &body); err != nil {
 		return "", fmt.Errorf("%w: chat payload", engine.ErrInvalidRequest)
@@ -333,7 +332,12 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 	if message == "" {
 		return "", fmt.Errorf("%w: empty message", engine.ErrInvalidRequest)
 	}
-	runID, replay, err := s.Log.BeginRun("local", sessionID, env.ClientRequestID, message)
+	body.Message = message
+	host, err := s.hostContext(body.Domain, body.Memory)
+	if err != nil {
+		return "", err
+	}
+	runID, replay, err := s.Log.BeginRun("local", sessionID, env.ClientRequestID, inputIdentity(body))
 	if err != nil {
 		return "", err
 	}
@@ -349,9 +353,12 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 		}
 		s.Observe.AddBytes(turn, n)
 		s.Observe.Finish(turn, "replay", "")
-		return runID, nil
+		return "", nil
 	}
+	// Even a same-socket retransmission must not cancel its original stream.
+	stopPrevious()
 	events, err := s.Engine.StartTurn(ctx, engine.RunRequest{
+		HostContext: host, RunID: runID,
 		OwnerID:         "local",
 		CharacterID:     s.CharacterID,
 		SessionID:       sessionID,
@@ -366,7 +373,7 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 	s.turns.Add(1)
 	go func() {
 		defer s.turns.Done()
-		s.forward(ctx, conn, sessionID, runID, env.ClientRequestID, message, events)
+		s.forward(ctx, conn, sessionID, runID, env.ClientRequestID, body, events)
 	}()
 	return runID, nil
 }
@@ -401,7 +408,7 @@ func errClass(err error) string {
 	}
 }
 
-func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, clientRequestID, userMessage string, events <-chan engine.RunEvent) {
+func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, clientRequestID string, body protocol.ChatPayload, events <-chan engine.RunEvent) {
 	turn := s.Observe.Start(protocol.Version, sessionID, runID, clientRequestID)
 	status := "cancelled"
 	class := "cancelled"
@@ -442,7 +449,7 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 					s.Observe.Finish(turn, "error", "log_append")
 					return
 				}
-				if err := s.appendChatTurn(stored, userMessage, assistantText); err != nil {
+				if err := s.appendChatTurn(stored, body, assistantText); err != nil {
 					// done 已在 eventlog。仍发给客户端，再标出账本失败，不把错误吞掉。
 					class = "ledger_append"
 					if writeErr := writeJSON(conn, stored); writeErr != nil {
@@ -462,7 +469,7 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 				}
 				// Only completed, durably recorded turns affect local preferences.
 				// This optional projection must not retry or invalidate a chat.
-				if s.OnChat != nil && s.OnChat(stored.EventID, stored.CreatedAt) != nil {
+				if (s.OnSessionChat != nil && s.OnSessionChat(stored.EventID, sessionID, stored.CreatedAt) != nil) || (s.OnChat != nil && s.OnChat(stored.EventID, stored.CreatedAt) != nil) {
 					class = "decision_observe"
 				}
 				if err := writeJSON(conn, stored); err != nil {
@@ -521,7 +528,7 @@ func mergeAssistant(streamed, done string) string {
 // appendChatTurn 把完成的一轮写进双主体账本。
 // 协议重放仍走 eventlog；这里不把账本内容送回模型，也不把 replay_complete / ping 记成对话。
 // 角色行在用户行之后失败时，已写入的用户行保留，错误返回给调用方。
-func (s *Server) appendChatTurn(stored protocol.Envelope, userMessage, assistantText string) error {
+func (s *Server) appendChatTurn(stored protocol.Envelope, body protocol.ChatPayload, assistantText string) error {
 	if s.Ledger == nil || stored.Type != protocol.TypeDone {
 		return nil
 	}
@@ -530,7 +537,8 @@ func (s *Server) appendChatTurn(stored protocol.Envelope, userMessage, assistant
 	}
 	_, err := estuary.AppendChatTurn(s.Ledger, estuary.ChatTurnInput{
 		Envelope:      stored,
-		UserMessage:   userMessage,
+		UserMessage:   body.Message,
+		Fictional:     body.Domain == estuary.Scene,
 		AssistantText: assistantText,
 	})
 	return err

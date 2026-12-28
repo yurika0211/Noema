@@ -26,7 +26,7 @@ fi
 
 case "$mode" in
   live)
-    if [[ -z "${NOEMA_API_KEY:-}" ]]; then
+    if [[ -z "${NOEMA_API_KEY:-}" && "${NOEMA_ENGINE:-sdk}" != controlled ]]; then
       echo "noema-up: NOEMA_API_KEY is empty, so a live turn cannot reach a provider." >&2
       echo "noema-up: export NOEMA_API_KEY, or re-run with NOEMA_MODE=probe for healthz/capabilities only." >&2
       exit 1
@@ -34,6 +34,7 @@ case "$mode" in
     ;;
   probe)
     unset NOEMA_API_KEY
+    export NOEMA_ENGINE=sdk
     ;;
   *)
     echo "noema-up: NOEMA_MODE must be live or probe (got $mode)" >&2

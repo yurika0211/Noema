@@ -1,5 +1,7 @@
 # Noema 路线与可验证边界
 
+新增可选[受控模型连接与单轮引用](controlled.md)。下表涉及 SDK 的缺口均针对默认 SDK 路径。
+
 编号按 [#16](https://github.com/yurika0211/Noema/issues/16) 的 HTML 阶段。表中「本地」指运行本仓库程序就能使用。涉及模型的能力以 `-capabilities` 为准。Web 是产品入口，`/trace` 和 `/inspector` 供开发者检查。
 
 | 任务 | 本分支可验证的行为 | 入口和约束 | 仍需完成 |
