@@ -180,6 +180,13 @@ func (s *Store) LastSeq(sessionID string) int64 {
 	return log.seq
 }
 
+// New requests may overlap before the first event advances seq. Keep the
+// persisted session prefix, but allocate each run independently of the clock,
+// message, request key and replay cursor.
+func newRunID(sessionID string) string {
+	return "run_" + sessionID + "_" + rand.Text()
+}
+
 // BeginRun 按 owner+client_request_id 做回合幂等。相同输入复用，不同输入冲突。
 // 记录落盘，重启后同一 client_request_id 仍复用而不是重开回合。
 func (s *Store) BeginRun(ownerID, sessionID, clientRequestID, message string) (runID string, replay bool, err error) {
@@ -189,7 +196,7 @@ func (s *Store) BeginRun(ownerID, sessionID, clientRequestID, message string) (r
 		if err := s.checkLocked(sessionID); err != nil {
 			return "", false, err
 		}
-		return fmt.Sprintf("run_%s_%d", sessionID, time.Now().UnixNano()), false, nil
+		return newRunID(sessionID), false, nil
 	}
 	key := ownerID + "/" + clientRequestID
 	sum := hashInput(message)
@@ -205,7 +212,7 @@ func (s *Store) BeginRun(ownerID, sessionID, clientRequestID, message string) (r
 		}
 		return rec.RunID, true, nil
 	}
-	runID = fmt.Sprintf("run_%s_%d", sessionID, log.seq+1)
+	runID = newRunID(sessionID)
 	rec := &runRecord{Key: key, InputHash: sum, RunID: runID, Status: "running"}
 	if err := writeRecord(log, record{Kind: recordRun, Run: rec}); err != nil {
 		return "", false, err
