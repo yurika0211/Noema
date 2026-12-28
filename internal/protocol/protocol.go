@@ -44,9 +44,10 @@ type MemoryRef struct {
 }
 
 type ChatPayload struct {
-	Domain  string      `json:"domain,omitempty"`
-	Memory  []MemoryRef `json:"memory,omitempty"`
-	Message string      `json:"message"`
+	DraftStory bool        `json:"draft_story,omitempty"`
+	Domain     string      `json:"domain,omitempty"`
+	Memory     []MemoryRef `json:"memory,omitempty"`
+	Message    string      `json:"message"`
 }
 
 type ErrorPayload struct {

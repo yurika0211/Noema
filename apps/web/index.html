@@ -126,7 +126,7 @@ details.setup summary::-webkit-details-marker{display:none}
 }
 .setup button{cursor:pointer}
 .setup .aside{margin:10px 0 0}
-.foot{margin-top:var(--space-tight)}
+.foot{flex-wrap:wrap;margin-top:var(--space-tight)}
 .foot a{font:11px/1 var(--font-ui);color:var(--mute);letter-spacing:.08em;text-decoration:none}
 .setup label,.who,.composer textarea{min-width:0;overflow-wrap:anywhere}
 .setup input,.setup label{max-width:100%}
@@ -179,6 +179,9 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
     <button id="stop" class="stop" type="button" hidden>停止</button>
   </form>
   <div class="note" id="note" role="status"></div>
+  <div id="review-option" class="aside" hidden>
+    <label><input id="review-draft" type="checkbox">仅将下一条剧场回复交给共写页审阅。批准后会覆盖原稿。</label>
+  </div>
   <details class="setup" id="memory" hidden>
     <summary>仅本轮引用事实</summary>
     <p class="aside">受控模式仅发送本轮原文、角色原则、关系边界和你勾选的原话。所选内容将发往服务端配置的模型。发送后清空选择。</p>
@@ -198,6 +201,8 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
   <footer class="foot">
     <a href="/activity">作品手记</a>
     <a href="/decisions">提醒与偏好</a>
+    <a href="/approval">共写审稿</a>
+    <a href="/calls">通话演练</a>
     <a href="/trace">诊断</a>
   </footer>
 </div>
