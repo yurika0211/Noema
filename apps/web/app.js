@@ -29,13 +29,15 @@ if (saved.ws) {
 }
 
 
+let inTheatre = false;
+let memoryAvailable = false;
 const memoryPanel = document.querySelector("#memory");
 const facts = document.querySelector("#facts");
 let selectionVersion = 0;
 function resetSelection(hide = false) {
   ++selectionVersion;
   if (facts) facts.replaceChildren();
-  if (hide && memoryPanel) memoryPanel.hidden = true;
+  if (hide && memoryPanel) { memoryPanel.hidden = true; memoryAvailable = false; }
 }
 function selectedFacts() {
   if (!memoryPanel || memoryPanel.hidden) return [];
@@ -267,7 +269,8 @@ function onFrame(raw) {
     if (memoryPanel) {
       const url = new URL(endpoint);
       const sameOrigin = url.host === location.host && url.protocol === (location.protocol === "https:" ? "wss:" : "ws:");
-      memoryPanel.hidden = !(sameOrigin && env.payload.capabilities?.controlled_memory);
+      memoryAvailable = Boolean(sameOrigin && env.payload.capabilities?.controlled_memory);
+      memoryPanel.hidden = inTheatre || !memoryAvailable;
     }
   }
   persist();
@@ -316,7 +319,7 @@ document.querySelector("#form").addEventListener("submit", (ev) => {
     client_request_id: requestId,
     session_id: sessionId || undefined,
     character_id: "hiori",
-    payload: memory.length ? { message, memory } : { message },
+    payload: inTheatre ? { message, domain: "fictional_scene" } : (memory.length ? { message, memory } : { message }),
   });
   if (!ok) { setNote("还没连上。展开底部连接。", true); return; }
   resetSelection();
@@ -340,6 +343,10 @@ stopBtn.addEventListener("click", () => {
 });
 
 function setMode(gal) {
+  if (inTheatre !== gal) resetSelection();
+  inTheatre = gal;
+  if (memoryPanel) memoryPanel.hidden = gal || !memoryAvailable;
+  draftEl.placeholder = gal ? "剧场台词 · 作为虚构场景保存" : "和她说话";
   stage.classList.toggle("gal", gal);
   stage.classList.toggle("chat", !gal);
   document.querySelector("#mode-chat").classList.toggle("on", !gal);

@@ -6,7 +6,7 @@
 
 服务端设置 `NOEMA_ENGINE=controlled`、`NOEMA_MODEL` 和 `NOEMA_API_BASE`。使用 OpenAI 兼容的 Chat Completions SSE 端点，基址包含路径前缀，例如 `http://127.0.0.1:8080/v1`。只接受 HTTPS 或数字回环 HTTP。禁止 URL 内凭据、查询串、重定向和系统代理。`NOEMA_API_KEY` 只用于该端点的 Bearer 头。受控模式支持本机无密钥模型。提供者若需要凭据，请在进程环境配置。连接产品 API 仍需独立的 `NOEMA_BIND_KEY`。
 
-`./scripts/noema-up.sh` 启动 Web 和 WebSocket。`bin/noema -capabilities` 只检查适配器选择，不能证明端点可用。CLI 单次 `-message` 仅发角色原则及本轮内容，关系未指定。Web 使用同源连接后可展开「仅本轮引用事实」，从检查页已确认的现实事实中勾选至多四条。角色与用户的原话分开列出。每次发送清空选择。模型会接收到这些内容，服务端无法撤回已交给模型的字节。仅使用可信端点。切换模式前请新开会话，受控会话前缀为 `ctx_`，目录为 `NOEMA_HOME/controlled`。
+`./scripts/noema-up.sh` 启动 Web 和 WebSocket。`bin/noema -capabilities` 只检查适配器选择，不能证明端点可用。CLI 单次 `-message` 仅发角色原则及本轮内容，关系未指定。Web 使用同源连接后可展开「仅本轮引用事实」，从检查页已确认的现实事实中勾选至多四条。角色与用户的原话分开列出。每次发送清空选择。剧场发送的台词及回复都标记为 fictional_scene，不能引用现实事实，也不能作为现实事实召回。切换模式清空勾选。模型会接收到这些内容，服务端无法撤回已交给模型的字节。仅使用可信端点。切换模式前请新开会话，受控会话前缀为 `ctx_`，目录为 `NOEMA_HOME/controlled`。
 
 无需运行外部模型。在根目录以 Node 22、Playwright Chromium 运行
 

@@ -32,7 +32,7 @@ func TestContextRechecksProjectionAndConsent(t *testing.T) {
 		return protocol.MemoryRef{SubjectID: "user", EventID: r.EventID, Revision: r.Revision, ConsentGeneration: r.ConsentGeneration}
 	}
 	ref := add("one", "quoted fact", "fact", false)
-	host, err := srv.hostContext([]protocol.MemoryRef{ref})
+	host, err := srv.hostContext("", []protocol.MemoryRef{ref})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,9 +43,15 @@ func TestContextRechecksProjectionAndConsent(t *testing.T) {
 		{SubjectID: "user", EventID: ref.EventID, Revision: 2, ConsentGeneration: 1},
 		{SubjectID: "user", EventID: ref.EventID, Revision: 1, ConsentGeneration: 2},
 	} {
-		if _, err := srv.hostContext([]protocol.MemoryRef{bad}); err == nil {
+		if _, err := srv.hostContext("", []protocol.MemoryRef{bad}); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
+	}
+	if _, err := srv.hostContext("fictional_scene", []protocol.MemoryRef{ref}); err == nil {
+		t.Fatal("fictional scene used private evidence")
+	}
+	if _, err := srv.hostContext("unknown", nil); err == nil {
+		t.Fatal("accepted unknown domain")
 	}
 	mode = "paused"
 	if _, err = host.Resolve(); err == nil {
@@ -63,7 +69,7 @@ func TestContextRechecksProjectionAndConsent(t *testing.T) {
 		t.Fatal("stale context reused after deletion")
 	}
 	srv.Engine = &stubEngine{}
-	if _, err = srv.hostContext([]protocol.MemoryRef{ref}); err == nil {
+	if _, err = srv.hostContext("", []protocol.MemoryRef{ref}); err == nil {
 		t.Fatal("sdk accepted memory")
 	}
 }

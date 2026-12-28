@@ -13,6 +13,7 @@ type HostContext struct {
 }
 
 type Snapshot struct {
+	Domain       string `json:"domain,omitempty"`
 	Version      string `json:"version"`
 	Relationship string `json:"relationship"`
 	Source       string `json:"source"`
@@ -29,6 +30,9 @@ type Fact struct {
 
 func (s Snapshot) Encode() (string, error) {
 	if s.Version != ContextVersion || s.BudgetBytes != ContextBudget || s.Source != "noema.preferences" || len(s.Facts) > 4 {
+		return "", ErrInvalidRequest
+	}
+	if s.Domain != "" && s.Domain != "real_interaction" && (s.Domain != "fictional_scene" || len(s.Facts) > 0) {
 		return "", ErrInvalidRequest
 	}
 	switch s.Relationship {

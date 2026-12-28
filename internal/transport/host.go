@@ -12,7 +12,16 @@ var errSelection = errors.New("selected memory unavailable, expired or revoked")
 
 // Only opaque references cross the chat boundary. Re-resolve on every model
 // invocation, including a retry after the runtime rebuilds the context.
-func (s *Server) hostContext(refs []protocol.MemoryRef) (*engine.HostContext, error) {
+func (s *Server) hostContext(domain string, refs []protocol.MemoryRef) (*engine.HostContext, error) {
+	switch domain {
+	case "", "real_interaction":
+	case "fictional_scene":
+		if len(refs) > 0 {
+			return nil, errSelection
+		}
+	default:
+		return nil, engine.ErrInvalidRequest
+	}
 	caps := s.Engine.Capabilities()
 	if !caps.HostContext || !caps.ControlledMemory {
 		if len(refs) != 0 {
@@ -24,7 +33,7 @@ func (s *Server) hostContext(refs []protocol.MemoryRef) (*engine.HostContext, er
 		return nil, errSelection
 	}
 	resolve := func() (engine.Snapshot, error) {
-		snap := engine.Snapshot{Version: engine.ContextVersion, Relationship: "unspecified", Source: "noema.preferences", BudgetBytes: engine.ContextBudget}
+		snap := engine.Snapshot{Domain: domain, Version: engine.ContextVersion, Relationship: "unspecified", Source: "noema.preferences", BudgetBytes: engine.ContextBudget}
 		if s.Relationship != nil {
 			switch mode := s.Relationship(); mode {
 			case "friend", "romantic", "paused":
@@ -56,7 +65,7 @@ func (s *Server) hostContext(refs []protocol.MemoryRef) (*engine.HostContext, er
 }
 
 func inputIdentity(body protocol.ChatPayload) string {
-	if len(body.Memory) == 0 {
+	if len(body.Memory) == 0 && body.Domain == "" {
 		return body.Message
 	}
 	// Keep the old hash for old clients. Bind consent to the request ID, too.

@@ -336,7 +336,7 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 		return "", fmt.Errorf("%w: empty message", engine.ErrInvalidRequest)
 	}
 	body.Message = message
-	host, err := s.hostContext(body.Memory)
+	host, err := s.hostContext(body.Domain, body.Memory)
 	if err != nil {
 		return "", err
 	}
@@ -374,7 +374,7 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 	s.turns.Add(1)
 	go func() {
 		defer s.turns.Done()
-		s.forward(ctx, conn, sessionID, runID, env.ClientRequestID, message, events)
+		s.forward(ctx, conn, sessionID, runID, env.ClientRequestID, body, events)
 	}()
 	return runID, nil
 }
@@ -409,7 +409,7 @@ func errClass(err error) string {
 	}
 }
 
-func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, clientRequestID, userMessage string, events <-chan engine.RunEvent) {
+func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, clientRequestID string, body protocol.ChatPayload, events <-chan engine.RunEvent) {
 	turn := s.Observe.Start(protocol.Version, sessionID, runID, clientRequestID)
 	status := "cancelled"
 	class := "cancelled"
@@ -450,7 +450,7 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 					s.Observe.Finish(turn, "error", "log_append")
 					return
 				}
-				if err := s.appendChatTurn(stored, userMessage, assistantText); err != nil {
+				if err := s.appendChatTurn(stored, body, assistantText); err != nil {
 					// done 已在 eventlog。仍发给客户端，再标出账本失败，不把错误吞掉。
 					class = "ledger_append"
 					if writeErr := writeJSON(conn, stored); writeErr != nil {
@@ -529,7 +529,7 @@ func mergeAssistant(streamed, done string) string {
 // appendChatTurn 把完成的一轮写进双主体账本。
 // 协议重放仍走 eventlog；这里不把账本内容送回模型，也不把 replay_complete / ping 记成对话。
 // 角色行在用户行之后失败时，已写入的用户行保留，错误返回给调用方。
-func (s *Server) appendChatTurn(stored protocol.Envelope, userMessage, assistantText string) error {
+func (s *Server) appendChatTurn(stored protocol.Envelope, body protocol.ChatPayload, assistantText string) error {
 	if s.Ledger == nil || stored.Type != protocol.TypeDone {
 		return nil
 	}
@@ -538,7 +538,8 @@ func (s *Server) appendChatTurn(stored protocol.Envelope, userMessage, assistant
 	}
 	_, err := estuary.AppendChatTurn(s.Ledger, estuary.ChatTurnInput{
 		Envelope:      stored,
-		UserMessage:   userMessage,
+		UserMessage:   body.Message,
+		Fictional:     body.Domain == estuary.Scene,
 		AssistantText: assistantText,
 	})
 	return err

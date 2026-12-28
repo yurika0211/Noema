@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,11 @@ func OpenControlled(cfg Config) (*Controlled, error) {
 		return nil, err
 	}
 	home = filepath.Join(home, "controlled")
+	for _, dir := range []string{home, filepath.Join(home, "sessions")} {
+		if resolved, err := paths.Resolve(dir); err != nil || resolved != dir {
+			return nil, errors.New("controlled directory is not isolated")
+		}
+	}
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return nil, err
 	}
@@ -97,17 +103,24 @@ func (a *Controlled) NewSession(ctx context.Context) (string, error) {
 	return a.agent.Sessions().Ensure("ctx_" + rand.Text()).ID, nil
 }
 func (a *Controlled) EraseSession(ctx context.Context, id string) error {
-	if !strings.HasPrefix(id, "ctx_") {
+	if !a.CanEraseSession(id) {
 		return engine.Unsupported("switch to matching engine for session erasure")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	m := a.agent.Sessions()
-	if _, ok := m.Get(id); !ok {
-		return nil
+	if _, found := m.Get(id); found {
+		if err := m.Delete(id); err != nil {
+			return err
+		}
 	}
-	return m.Delete(id)
+	for _, suffix := range []string{"", ".md", ".meta.json"} {
+		if _, err := os.Lstat(filepath.Join(a.home, "sessions", id+suffix)); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("controlled transcript deletion unverified")
+		}
+	}
+	return nil
 }
 func (a *Controlled) ResolveApproval(context.Context, engine.ApprovalDecision) error {
 	return engine.Unsupported("approval_resolution")
@@ -209,4 +222,22 @@ func (a *Controlled) StartTurn(parent context.Context, r engine.RunRequest) (<-c
 	}()
 	return out, nil
 }
-func (a *Controlled) CanEraseSession(id string) bool { return strings.HasPrefix(id, "ctx_") }
+
+var controlledID = regexp.MustCompile(`^ctx_[A-Z2-7]{26,64}$`)
+
+func (a *Controlled) CanEraseSession(id string) bool {
+	if !controlledID.MatchString(id) {
+		return false
+	}
+	dir := filepath.Join(a.home, "sessions")
+	real, err := paths.Resolve(dir)
+	return err == nil && real == dir
+}
+func (a *Controlled) CheckSessionErasure(id string) error {
+	if a.CanEraseSession(id) {
+		if _, ok := a.agent.Sessions().Get(id); ok {
+			return nil
+		}
+	}
+	return engine.Unsupported("session_erasure_scope")
+}

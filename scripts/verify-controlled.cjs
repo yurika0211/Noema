@@ -95,8 +95,56 @@ async function run() {
   assert.equal(seen.length,2);
   await send("after-withdrawal",3);
   assert.ok(!JSON.stringify(seen[2]).includes("canary-selected"));
+  await page.click("#mode-gal");
+  assert.equal(await page.locator("#memory").isVisible(), false);
+  await send("fiction-only",4);
+  const scene = (await api("inspector/records?namespace=event&subject_id=user")).records.find(r=>r.payload.text==="fiction-only");
+  assert.equal(scene.provenance.domain,"fictional_scene");
+  const peer = (await api("inspector/records?namespace=event&subject_id=character")).records.find(r=>r.event_id===scene.event_id);
+  assert.equal(peer.provenance.domain,"fictional_scene");
+  assert.equal(peer.event_id,scene.event_id);
+  assert.equal(JSON.parse(seen[3].messages[2].content).domain,"fictional_scene");
+  const {record} = await api("inspector/project", {
+    subject_id:"user",event_id:scene.event_id,revision:scene.revision,claim:"fact"
+  });
+  assert.equal(record.provenance.domain,"fictional_scene");
+  assert.deepEqual((await api("inspector/recall", {subject_id:"user",namespace:"memory",query:"fiction-only"})).records,[]);
+  await page.click("#mode-chat");
+  await page.click("#load-memory");
+  await page.locator("#facts").filter({hasText:"还没有"}).waitFor();
+  assert.equal(await page.locator("#facts input").count(),0);
+  await send("back-in-chat",5);
+  assert.ok(!JSON.stringify(seen[4]).includes("fiction-only"));
+  assert.ok(!JSON.stringify(seen[4]).includes("canary-selected"));
+  // A second client explicitly requests a full replay, then tries to select
+  // the fictional projection by ID. Neither may cause another model call.
+  const replay = await page.evaluate(async ({key,session,record}) => {
+    const ws = new WebSocket("ws://" + location.host + "/v1/ws?session=" + encodeURIComponent(session),
+      ["noema.v1","noema.bind." + btoa(key).replaceAll("=","")]);
+    return new Promise((resolve,reject) => {
+      const timer = setTimeout(() => {ws.close();reject(Error("replay timeout"));},5000);
+      const events = [];
+      ws.onmessage = ({data}) => {
+        const e = JSON.parse(data);
+        if (e.type === "hello") ws.send(JSON.stringify({type:"replay",payload:{last_seq:0}}));
+        else if (e.type === "replay_complete") {
+          const {subject_id,event_id,revision,consent_generation} = record;
+          ws.send(JSON.stringify({type:"chat",client_request_id:"forbidden",payload:{
+            message:"try-fiction",memory:[{subject_id,event_id,revision,consent_generation}]
+          }}));
+        } else if (e.client_request_id === "forbidden") {
+          clearTimeout(timer);ws.close();resolve({events,error:e.payload.error});
+        } else events.push(e);
+      };
+    });
+  },{key,session:scene.session_id,record});
+  assert.match(replay.error,/revoked/);
+  assert.equal(replay.events.filter(e => e.type === "done").length,5);
+  assert.ok(replay.events.some(e => e.payload?.text === "receipt-4"));
+  assert.ok(!JSON.stringify(replay.events).includes("canary-selected"));
+  assert.equal(seen.length,5);
   assert.deepEqual(errors,[]);
-  console.log("PASS controlled: browser + real Lucky loop + local SSE, three calls, scoped evidence, stale selection blocked");
+  console.log("PASS controlled: browser + real Lucky loop + local SSE, five model calls, five replayed completions, stale + fictional selections blocked");
 }
 run().catch(e => {console.error(e);process.exitCode=1;}).finally(async () => {
   await browser?.close();

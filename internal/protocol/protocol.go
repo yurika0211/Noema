@@ -44,6 +44,7 @@ type MemoryRef struct {
 }
 
 type ChatPayload struct {
+	Domain  string      `json:"domain,omitempty"`
 	Memory  []MemoryRef `json:"memory,omitempty"`
 	Message string      `json:"message"`
 }
