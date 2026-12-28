@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/yurika0211/Noema/internal/activity"
+	"github.com/yurika0211/Noema/internal/approval"
+	"github.com/yurika0211/Noema/internal/calls"
 	"github.com/yurika0211/Noema/internal/decisions"
 	"github.com/yurika0211/Noema/internal/transport"
 )
@@ -16,11 +18,24 @@ func configureProduct(ctx context.Context, stateDir string, srv *transport.Serve
 	if err != nil {
 		return fmt.Errorf("open preferences: %w", err)
 	}
-	works, err := activity.OpenWithObserver(stateDir, func(id string, at time.Time, kind string) {
+	observe := func(id string, at time.Time, kind string) {
 		if err := decisions.ObserveActivity(preferences, id, at, kind); err != nil {
 			fmt.Fprintln(os.Stderr, "component=activity status=decision_observe_failed")
 		}
-	})
+	}
+	stories, err := approval.OpenWithObserver(stateDir, observe)
+	if err != nil {
+		return fmt.Errorf("open story review: %w", err)
+	}
+	srv.Stories = stories
+	srv.OnErase = func(session string) error {
+		if err := stories.CancelSession(session); err != nil {
+			return err
+		}
+		return decisions.ForgetInvitations(preferences, session)
+	}
+	srv.Calls = calls.Open(ctx, preferences)
+	works, err := activity.OpenWithObserver(stateDir, observe)
 	if err != nil {
 		return fmt.Errorf("open activities: %w", err)
 	}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/yurika0211/Noema/internal/engine"
 	"github.com/yurika0211/Noema/internal/protocol"
+	"github.com/yurika0211/Noema/internal/revocation"
 )
 
 // Store 保存会话内可重放事件。
@@ -32,6 +33,8 @@ type Store struct {
 	dir      string
 	sessions map[string]*sessionLog
 	closed   bool
+	leases   map[string]int
+	revoked  map[string]revocation.Entry
 }
 
 type sessionLog struct {
@@ -84,7 +87,11 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(abs, "sessions"), 0o700); err != nil {
 		return nil, fmt.Errorf("eventlog: create state dir: %w", err)
 	}
-	return &Store{dir: abs, sessions: make(map[string]*sessionLog)}, nil
+	entries, err := revocation.Read(abs)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{dir: abs, sessions: make(map[string]*sessionLog), revoked: entries}, nil
 }
 
 // Dir 返回状态目录；内存 Store 返回空串。
@@ -184,6 +191,11 @@ func newRunID(sessionID string) string {
 // 记录落盘，重启后同一 client_request_id 仍复用而不是重开回合。
 func (s *Store) BeginRun(ownerID, sessionID, clientRequestID, message string) (runID string, replay bool, err error) {
 	if clientRequestID == "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.checkLocked(sessionID); err != nil {
+			return "", false, err
+		}
 		return newRunID(sessionID), false, nil
 	}
 	key := ownerID + "/" + clientRequestID
@@ -229,6 +241,9 @@ func (s *Store) Close() error {
 // stateLocked 返回已装载的会话日志；未知会话返回 (nil, nil)，不会创建文件。
 // 调用方必须持有 s.mu。
 func (s *Store) stateLocked(sessionID string) (*sessionLog, error) {
+	if err := s.checkLocked(sessionID); err != nil {
+		return nil, err
+	}
 	if log, ok := s.sessions[sessionID]; ok {
 		if log.loaded {
 			return log, log.loadErr
@@ -296,7 +311,7 @@ func (s *Store) loadLocked(sessionID string, log *sessionLog) error {
 		log.loadErr = fmt.Errorf("eventlog: stat session log: %w", err)
 		return log.loadErr
 	}
-	valid, err := loadFile(log, path)
+	valid, err := loadFile(log, path, sessionID)
 	if err != nil {
 		log.loaded = true
 		log.loadErr = err
@@ -359,7 +374,7 @@ func writeRecord(log *sessionLog, rec record) error {
 
 // loadFile 只解析以换行结尾的完整行，返回可保留的字节数。
 // 末尾没有换行的残字节视为崩溃残尾：不解析，由调用方截掉。
-func loadFile(log *sessionLog, path string) (int64, error) {
+func loadFile(log *sessionLog, path, sessionID string) (int64, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -391,6 +406,11 @@ func loadFile(log *sessionLog, path string) (int64, error) {
 		}
 		switch rec.Kind {
 		case recordEvent:
+			// Refuse aliases on case-insensitive filesystems and legacy
+			// sanitized filenames before any replay, append or erasure.
+			if rec.Event != nil && rec.Event.SessionID != sessionID {
+				return 0, revocation.ErrInvalid
+			}
 			if rec.Event == nil || rec.Event.Seq <= log.seq {
 				continue
 			}
@@ -401,6 +421,10 @@ func loadFile(log *sessionLog, path string) (int64, error) {
 		case recordRun:
 			if rec.Run == nil {
 				continue
+			}
+			suffix, ok := strings.CutPrefix(rec.Run.RunID, "run_"+sessionID+"_")
+			if !ok || strings.Contains(suffix, "_") {
+				return 0, revocation.ErrInvalid
 			}
 			log.runs[rec.Run.Key] = rec.Run
 		}

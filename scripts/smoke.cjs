@@ -84,7 +84,7 @@ async function smoke() {
     await page.fill("#key",key);
   };
   await page.goto(base+"/");
-  await page.click(".setup summary");
+  await page.click(".setup:not(#memory) summary");
   await page.fill("#key",key);
   await page.click("#connect");
   await page.locator("#status").filter({hasText:"已连接 ·"}).waitFor();
@@ -96,7 +96,7 @@ async function smoke() {
   assert(await page.isVisible(".stage.gal"));
   assert(!(await page.evaluate(()=>JSON.stringify(localStorage))).includes(key));
   await page.reload();
-  await page.click(".setup summary");
+  await page.click(".setup:not(#memory) summary");
   await page.fill("#key",key);
   await page.click("#connect");
   await page.locator("#status").filter({hasText:"已重放"}).waitFor();

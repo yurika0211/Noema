@@ -9,6 +9,7 @@ require (
 	github.com/yurika0211/luckyagent-app v0.4.3-0.20261029222614-74ba20f1d92e
 	github.com/yurika0211/luckyagent-runtime v0.3.1-0.20261029173750-ae447fbb1f94
 	golang.org/x/net v0.52.0
+	golang.org/x/sys v0.42.0
 )
 
 require (
@@ -66,7 +67,6 @@ require (
 	golang.org/x/crypto v0.49.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.42.0 // indirect
 	golang.org/x/text v0.36.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260414002931-afd174a4e478 // indirect

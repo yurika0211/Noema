@@ -35,6 +35,16 @@ button{cursor:pointer;font-weight:500}
 <button type="button" id="recall">查有效事实</button>
 <button type="button" id="search">对照事件索引</button>
 </form>
+<details>
+<summary class="danger">撤回整个会话</summary>
+<p>请先断开该会话的所有连接并退出命令行聊天。此操作会清除两方的会话记录和投影、协议回放，以及当前引擎在本机管理的会话。原会话 ID 将永久停用。</p>
+<p>不会清理独立记忆库、作品与约定、其他设备、服务商或备份。操作前请核对当前服务的状态目录和引擎。</p>
+<form id="erase">
+<label for="session">会话 ID</label>
+<input id="session" autocomplete="off" maxlength="128" required>
+<button class="danger">核对撤回范围</button>
+</form>
+</details>
 <p id="status" role="status"></p>
 <main id="results"></main>
 <button id="more" hidden>查看更早记录</button>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>通话演练 · 灯織</title>
+<link rel="stylesheet" href="/tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--noema-bg);color:var(--noema-ink);font:16px/1.65 var(--font-serif)}
+main{max-width:var(--measure);padding:var(--space-page);margin:auto}
+h1,h2,p{margin:0 0 var(--space-tight);overflow-wrap:anywhere}
+h1,h2{font-weight:500;font-size:1.6rem}
+h2{font-size:1.2rem}
+a{color:var(--noema-accent)}
+section{padding:var(--space-block);border:1px solid var(--line);border-radius:12px;margin-block:var(--space-block);background:var(--paper)}
+header,.row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-tight)}
+header{justify-content:space-between}
+button,input{font:inherit;color:inherit;min-height:var(--touch);min-width:0;max-width:100%;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);vertical-align:middle}
+button,label,small,#source,#budget,#status{font:14px/1.6 var(--font-ui)}
+button{cursor:pointer}
+button.primary{background:var(--noema-accent);color:var(--paper)}
+button.danger{color:var(--stop)}
+button:disabled{opacity:.55;cursor:default}
+button:hover{border-color:var(--noema-accent)}
+input[type=checkbox]{accent-color:var(--noema-accent)}
+#status{min-height:1.6em}
+#captions{white-space:pre-wrap;border-left:2px solid var(--noema-accent);padding-left:var(--space-inline)}
+[hidden]{display:none!important}
+</style>
+<script defer src="/calls.js"></script>
+</head>
+<body>
+<main>
+<header><h1>通话演练</h1><nav><a href="/decisions">约定与邀请</a> · <a href="/">回到文字对话</a></nav></header>
+<p>用预设样本模拟识别和回答。不会拨号、打开麦克风、调用模型或把台词写进文字对话。</p>
+<form id="unlock" class="row" autocomplete="off">
+  <label>BIND_KEY <input type="password" id="key" required autocomplete="off"></label>
+  <button class="primary">打开</button>
+</form>
+<p role="status" id="status"></p>
+<div id="panel" hidden>
+  <div class="row"><button id="refresh">刷新</button><button id="lock">锁定</button></div>
+  <section>
+    <h2 id="state"></h2>
+    <p id="source"></p>
+    <p id="budget"></p>
+    <p id="empty">先在「约定与邀请」开启通话邀请，完成文字对话后接受有效邀请，再刷新此页。接受不会自动接通。</p>
+    <form id="start" class="row" hidden>
+      <label>时长上限（秒） <input id="seconds" value="60" type="number" min="1" max="300" required></label>
+      <button class="primary">接通本地演练</button>
+    </form>
+    <div id="controls" hidden>
+      <div class="row"><button id="hello">你好</button><button id="continue">继续聊</button><button id="unclear">模拟识别失败</button></div>
+      <label><input id="voice" type="checkbox" disabled>用本机中文语音朗读</label>
+      <small id="voiceNote">默认仅显示字幕。</small>
+      <p id="captions" aria-live="polite"></p>
+      <div class="row"><button id="interrupt">打断</button><button class="danger" id="hangup">挂断</button></div>
+    </div>
+    <button id="clear" class="danger" hidden>清除结束状态</button>
+  </section>
+  <p><small>同一个绑定密钥的其他设备可查看状态、打断或挂断。锁定会清空本页，结束请先挂断。邀请仅可使用一次，清除不会恢复额度。</small></p>
+</div>
+</main>
+</body>
+</html>

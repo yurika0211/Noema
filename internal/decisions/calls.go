@@ -3,6 +3,7 @@ package decisions
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,23 @@ func Mode(h http.Handler) string {
 		}
 	}
 	return ""
+}
+
+// ForgetInvitations removes even an accepted or consumed invitation without
+// restoring contact budget. A connected simulation rechecks this grant.
+func ForgetInvitations(h http.Handler, session string) error {
+	s, ok := h.(*service)
+	if !ok || s == nil || session == "" {
+		return errors.New("invalid session invitation withdrawal")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.data.clone()
+	next.Inbox = slices.DeleteFunc(next.Inbox, func(m message) bool { return m.Kind == "invite" && m.SessionID == session })
+	if len(next.Inbox) == len(s.data.Inbox) {
+		return nil
+	}
+	return s.commit(next)
 }
 
 // ObserveSessionChat associates a completed text turn with its invitation.

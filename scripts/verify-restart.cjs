@@ -117,6 +117,53 @@ function turn(reconnect) {
   });
 }
 
+
+// Use the same SDK sessions and protocol files the two model turns wrote.
+// Only the matching server instance may accept an explicit, fresh confirmation.
+async function verifyErasure(lastSeq) {
+  async function erase(action, want, extra = {}) {
+    const res = await fetch("http://" + address + "/v1/inspector/erase/" + action, {
+      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+      method: "POST", body: JSON.stringify({session_id: session, ...extra}),
+    });
+    assert.equal(res.status, want, action);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    if (want === 200) return res.json();
+    await res.text();
+  }
+  const log = dir + "/state/sessions/" + session + ".jsonl";
+  const transcript = dir + "/home/sessions/" + session;
+  assert(fs.existsSync(log));
+  assert(fs.existsSync(transcript));
+  await erase("preview", 409);
+  const closed = once(socket, "close");
+  socket.close();
+  await closed;
+  const preview = await erase("preview", 200);
+  assert.equal(preview.last_seq, lastSeq);
+  const confirmation = {token: preview.token, confirm: session};
+  assert.equal((await erase("confirm", 200, confirmation)).status, "erased");
+  await erase("confirm", 409, confirmation);
+  await stop();
+  await start();
+  await erase("preview", 410);
+  for (const path of [log, transcript, transcript + ".meta.json", transcript + ".md"]) {
+    assert(!fs.existsSync(path), "session files restored after restart");
+  }
+  for (const subject of ["user", "character"]) {
+    const {records} = await api("inspector/records?subject_id=" + subject + "&namespace=event&status=all");
+    assert.equal(records.length, 2);
+    assert(records.every(r => r.status === "deleted" && !r.payload));
+  }
+  socket = new WebSocket("ws://" + address + "/v1/ws?session=" + encodeURIComponent(session),
+    ["noema.v1", "noema.bind." + Buffer.from(key).toString("base64url")]);
+  const [message] = await once(socket, "message");
+  const frame = JSON.parse(message.data);
+  assert.equal(frame.type, "error");
+  assert.equal(frame.payload.error, "session revoked");
+  assert.equal(streams, 2);
+}
+
 async function run() {
   fixture.listen(0, "127.0.0.1");
   await once(fixture, "listening");
@@ -136,7 +183,8 @@ async function run() {
   assert.deepEqual(await records("user"), ["合成消息甲", "合成消息乙"]);
   assert.deepEqual(await records("character"), ["回合1", "回合2"]);
   assert.equal((await api("decisions/")).last.trigger.event_id, second.event);
-  console.log("Restart passed", { first: first.seq, replayAndSecond: second.seq, streams, requests });
+  await verifyErasure(second.seq.at(-1));
+  console.log("Restart and confirmed SDK erasure passed", { first: first.seq, replayAndSecond: second.seq, streams, requests });
 }
 
 const timeout = setTimeout(() => {

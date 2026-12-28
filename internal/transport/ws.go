@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -15,11 +16,13 @@ import (
 	"github.com/gorilla/websocket"
 
 	noemaweb "github.com/yurika0211/Noema/apps/web"
+	"github.com/yurika0211/Noema/internal/approval"
 	"github.com/yurika0211/Noema/internal/engine"
 	"github.com/yurika0211/Noema/internal/estuary"
 	"github.com/yurika0211/Noema/internal/eventlog"
 	"github.com/yurika0211/Noema/internal/observe"
 	"github.com/yurika0211/Noema/internal/protocol"
+	"github.com/yurika0211/Noema/internal/revocation"
 )
 
 const maxFrameBytes = 8_000_000
@@ -32,6 +35,9 @@ var upgrader = websocket.Upgrader{
 }
 
 type Server struct {
+	OnErase       func(string) error
+	Stories       *approval.Service
+	Calls         http.Handler
 	Addr          string
 	APIKey        string
 	CharacterID   string
@@ -100,7 +106,14 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/v1/capabilities", s.handleCapabilities)
 	mux.HandleFunc("/v1/ws", s.handleWS)
 	if s.Ledger != nil {
+		s.registerErasure(mux)
 		mux.Handle("/v1/inspector/", http.StripPrefix("/v1/inspector", estuary.Inspector(s.Ledger)))
+	}
+	if s.Stories != nil {
+		mux.Handle("/v1/approval/", http.StripPrefix("/v1/approval", s.Stories.Handler()))
+	}
+	if s.Calls != nil {
+		mux.Handle("/v1/calls/", http.StripPrefix("/v1/calls", s.Calls))
 	}
 	if s.Activity != nil {
 		mux.Handle("/v1/activity/", http.StripPrefix("/v1/activity", s.Activity))
@@ -204,6 +217,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 		sessionID = id
 	}
+
+	release, err := s.Log.AcquireSession(sessionID)
+	if err != nil {
+		reason := "session unavailable"
+		if errors.Is(err, revocation.ErrRevoked) {
+			reason = "session revoked"
+		}
+		_ = writeJSON(conn, protocol.Envelope{Type: protocol.TypeError, SessionID: sessionID, Payload: eventlog.MustPayload(protocol.ErrorPayload{Error: reason})})
+		return
+	}
+	defer release()
 
 	helloPayload, _ := json.Marshal(protocol.HelloPayload{
 		SessionID:    sessionID,
@@ -337,6 +361,9 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 	if err != nil {
 		return "", err
 	}
+	if body.DraftStory && (s.Stories == nil || body.Domain != estuary.Scene || env.ClientRequestID == "") {
+		return "", engine.ErrInvalidRequest
+	}
 	runID, replay, err := s.Log.BeginRun("local", sessionID, env.ClientRequestID, inputIdentity(body))
 	if err != nil {
 		return "", err
@@ -355,6 +382,17 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 		s.Observe.Finish(turn, "replay", "")
 		return "", nil
 	}
+	var base string
+	if body.DraftStory {
+		base, err = s.Stories.BaseSHA256()
+		if err != nil {
+			return "", errors.New("story unavailable")
+		}
+	}
+	release, err := s.Log.AcquireSession(sessionID)
+	if err != nil {
+		return "", err
+	}
 	// Even a same-socket retransmission must not cancel its original stream.
 	stopPrevious()
 	events, err := s.Engine.StartTurn(ctx, engine.RunRequest{
@@ -366,6 +404,7 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 		ClientRequestID: env.ClientRequestID,
 	})
 	if err != nil {
+		release()
 		turn := s.Observe.Start(protocol.Version, sessionID, runID, env.ClientRequestID)
 		s.Observe.Finish(turn, "error", errClass(err))
 		return "", err
@@ -373,7 +412,13 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 	s.turns.Add(1)
 	go func() {
 		defer s.turns.Done()
-		s.forward(ctx, conn, sessionID, runID, env.ClientRequestID, body, events)
+		defer release()
+		// Keep the session lease through cancellation and native cleanup.
+		defer func() {
+			for range events {
+			}
+		}()
+		s.forward(ctx, conn, sessionID, runID, env.ClientRequestID, body, base, events)
 	}()
 	return runID, nil
 }
@@ -408,7 +453,7 @@ func errClass(err error) string {
 	}
 }
 
-func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, clientRequestID string, body protocol.ChatPayload, events <-chan engine.RunEvent) {
+func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, clientRequestID string, body protocol.ChatPayload, base string, events <-chan engine.RunEvent) {
 	turn := s.Observe.Start(protocol.Version, sessionID, runID, clientRequestID)
 	status := "cancelled"
 	class := "cancelled"
@@ -469,7 +514,17 @@ func (s *Server) forward(ctx context.Context, conn *wsConn, sessionID, runID, cl
 				}
 				// Only completed, durably recorded turns affect local preferences.
 				// This optional projection must not retry or invalidate a chat.
-				if (s.OnSessionChat != nil && s.OnSessionChat(stored.EventID, sessionID, stored.CreatedAt) != nil) || (s.OnChat != nil && s.OnChat(stored.EventID, stored.CreatedAt) != nil) {
+				if body.DraftStory && ctx.Err() == nil {
+					// This is a request for a preview. Only the separate, authenticated
+					// review endpoint can apply the generated text to the story file.
+					_, err := s.Stories.Propose(approval.Proposal{Owner: "local", SessionID: sessionID, RunID: runID, ToolCallID: rand.Text(), Goal: "将本轮剧场回复作为完整新稿", BaseSHA256: base, Text: assistantText})
+					if err == nil && ctx.Err() != nil {
+						_ = s.Stories.CancelRun("local", sessionID, runID)
+						return
+					}
+					_ = writeJSON(conn, protocol.Envelope{Type: "story_review", SessionID: sessionID, RunID: runID, ClientRequestID: clientRequestID, Payload: eventlog.MustPayload(map[string]bool{"pending": err == nil})})
+				}
+				if body.Domain != estuary.Scene && ((s.OnSessionChat != nil && s.OnSessionChat(stored.EventID, sessionID, stored.CreatedAt) != nil) || (s.OnChat != nil && s.OnChat(stored.EventID, stored.CreatedAt) != nil)) {
 					class = "decision_observe"
 				}
 				if err := writeJSON(conn, stored); err != nil {

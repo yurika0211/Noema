@@ -7,7 +7,7 @@
     completed_chat: "一轮对话已完成", repeated_progress: "近期已有多次进度",
     not_authorized: "未授权", cooldown: "邀请冷却中",
     invite: "邀请", explore: "建议", skip: "跳过", wait: "等待",
-    pending: "等待回复", accept: "已接受，仅记录意愿", decline: "已拒绝", revoked: "已撤销",
+    pending: "等待回复", accept: "已接受，可手动接通演练", consumed: "演练已使用", decline: "已拒绝", revoked: "已撤销",
     reading: "阅读", story: "故事", chat: "对话", forming: "形成中", active: "活跃", dormant: "已搁置",
   };
   const label = value => reason[value] || value;

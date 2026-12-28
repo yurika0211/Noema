@@ -29,6 +29,9 @@ if (saved.ws) {
 }
 
 
+const reviewOption = document.querySelector("#review-option");
+const reviewDraft = document.querySelector("#review-draft");
+let reviewAvailable = false;
 let inTheatre = false;
 const drafts = { chat: "", theatre: "" };
 let boundKey = "";
@@ -60,6 +63,8 @@ const facts = document.querySelector("#facts");
 let selectionVersion = 0;
 function resetSelection(hide = false) {
   ++selectionVersion;
+  if (reviewDraft) reviewDraft.checked = false;
+  if (hide && reviewOption) { reviewAvailable = false; reviewOption.hidden = true; }
   if (facts) facts.replaceChildren();
   if (hide && memoryPanel) { memoryPanel.hidden = true; memoryAvailable = false; }
 }
@@ -280,6 +285,19 @@ function onFrame(raw) {
   let env;
   try { env = JSON.parse(raw); } catch { setNote("无法解析的帧", true); return; }
   if (!env || typeof env !== "object") return;
+  if (env.type === "error" && env.payload?.error === "session revoked" && sessionId && env.session_id === sessionId) {
+    sessionId = "";
+    lastSeq = 0;
+    seen.clear();
+    clearDrafts();
+    resetSelection(true);
+    finishTurn();
+    logEl.replaceChildren();
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(FRAMES);
+    persist();
+    setNote("原会话已停用，再次连接将新建会话。", true);
+    return;
+  }
   rememberFrame(env);
   if (env.event_id && seen.has(env.event_id)) return;
   if (env.event_id) seen.add(env.event_id);
@@ -296,6 +314,8 @@ function onFrame(raw) {
     if (memoryPanel && currentConnection()) {
       const url = new URL(endpoint);
       const sameOrigin = url.host === location.host && url.protocol === (location.protocol === "https:" ? "wss:" : "ws:");
+      reviewAvailable = sameOrigin;
+      if (reviewOption) reviewOption.hidden = !inTheatre || !reviewAvailable;
       memoryAvailable = Boolean(sameOrigin && env.payload.capabilities?.controlled_memory);
       memoryPanel.hidden = inTheatre || !memoryAvailable;
     }
@@ -303,6 +323,9 @@ function onFrame(raw) {
   persist();
   const text = env.payload && (env.payload.text || env.payload.error || "");
   if (env.type === "hello") setStatus("已连接 · " + (sessionId || "未分配"));
+  if (env.type === "story_review" && env.client_request_id === requestId) {
+    setNote(env.payload?.pending ? "已送至共写审稿，等待你确认。" : "未能提交预览，请核对原稿和审批记录。", !env.payload?.pending);
+  }
   if (env.type === "content") {
     running = true;
     stopBtn.hidden = false;
@@ -346,7 +369,7 @@ document.querySelector("#form").addEventListener("submit", (ev) => {
     client_request_id: requestId,
     session_id: sessionId || undefined,
     character_id: "hiori",
-    payload: inTheatre ? { message, domain: "fictional_scene" } : (memory.length ? { message, memory } : { message }),
+    payload: inTheatre ? { message, domain: "fictional_scene", draft_story: Boolean(reviewAvailable && reviewDraft?.checked) } : (memory.length ? { message, memory } : { message }),
   });
   if (!ok) { setNote("还没连上。展开底部连接。", true); return; }
   resetSelection();
@@ -376,6 +399,7 @@ function setMode(gal) {
     resetSelection();
   }
   inTheatre = gal;
+  if (reviewOption) reviewOption.hidden = !gal || !reviewAvailable;
   if (memoryPanel) memoryPanel.hidden = gal || !memoryAvailable;
   draftEl.placeholder = gal ? "剧场台词 · 作为虚构场景保存" : "和她说话";
   stage.classList.toggle("gal", gal);

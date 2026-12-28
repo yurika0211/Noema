@@ -27,6 +27,16 @@ async function request(path, body) {
     cache: "no-store",
   });
   if (!response.ok) {
+    if (path.startsWith("erase/")) {
+      const reasons = {
+        404: "没有找到协议记录，或当前引擎不支持整会话撤回。",
+        409: "请先关闭该会话的连接并退出命令行聊天。若会话已更新或确认已失效，请重新核对。",
+        410: "该会话已撤回，原 ID 已停用。",
+        422: "请切回原来的引擎和会话目录。",
+        503: "清理尚未确认完成。请保留会话 ID，稍后重新核对并重试。",
+      };
+      if (reasons[response.status]) throw new Error(reasons[response.status]);
+    }
     throw new Error(response.status === 401 ? "密钥无效" :
       response.status === 409 ? "版本已更新，请重新查询。" : "请求失败，状态码 " + response.status);
   }
@@ -46,7 +56,7 @@ function card(record) {
   article.append(element("strong", [record.subject_id, record.kind || record.namespace,
     record.status, "v" + record.revision].join(" · ")),
     element("p", text || "无正文"),
-    element("p", [record.event_id, source.source, source.domain,
+    element("p", [record.event_id, record.session_id && "会话 " + record.session_id, source.source, source.domain,
       source.claim, record.created_at].filter(Boolean).join(" · ")));
   if (record.status === "deleted") return article;
   const controls = document.createElement("nav");
@@ -127,3 +137,30 @@ form.addEventListener("submit", ev => { ev.preventDefault(); load(); });
 el("recall").addEventListener("click", () => load("recall"));
 el("more").addEventListener("click", () => load("more"));
 el("search").addEventListener("click", () => load("search"));
+
+el("session").addEventListener("input", clearRecords);
+el("erase").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if (!el("key").reportValidity()) return;
+  const session_id = el("session").value.trim();
+  if (!session_id) return;
+  clearRecords();
+  const current = generation;
+  try {
+    const preview = await request("erase/preview", {session_id});
+    if (current !== generation) return;
+    const title = preview.pending ? "上一次清理未完成，将继续处理。" : "最新协议序号 " + preview.last_seq + "。";
+    const typed = prompt(title + "\n撤回整个会话 " + session_id + " 的双方记录、投影、回放和本机引擎会话？此操作不可撤销。\n请在两分钟内重新输入完整会话 ID 确认。");
+    if (typed !== session_id) {
+      message.textContent = "未确认操作。";
+      return;
+    }
+    message.textContent = "正在清理…";
+    await request("erase/confirm", {session_id, confirm:typed, token:preview.token});
+    if (current !== generation) return;
+    el("session").value = "";
+    message.textContent = "会话已撤回，原 ID 已停用。";
+  } catch (err) {
+    if (current === generation) message.textContent = err.message;
+  }
+});
