@@ -23,13 +23,14 @@ const fixture = http.createServer(async (req, res) => {
   res.end("data: " + JSON.stringify({choices}) + "\n\ndata: [DONE]\n\n");
 });
 let proc, browser, base;
-async function api(route, data) {
+async function api(route, data, method = data ? "POST" : "GET", code = 200) {
   const res = await fetch(base + "/v1/" + route, {
-    method: data ? "POST" : "GET", redirect: "error",
+    method, redirect: "error",
     headers: {Authorization:"Bearer " + key, "Content-Type":"application/json"},
     body: data && JSON.stringify(data)
   });
-  assert.equal(res.status, 200, route);
+  assert.equal(res.status, code, route);
+  if (code !== 200) return;
   return res.json();
 }
 async function run() {
@@ -68,7 +69,39 @@ async function run() {
     await page.getByText("receipt-" + n, {exact:true}).waitFor();
     await page.locator("#stop").waitFor({state:"hidden"});
   }
+  for (const route of ["calls/","approval/","inspector/erase/preview"]) {
+    const res = await fetch(base + "/v1/" + route + "?access_token=" + key);
+    assert.equal(res.status,401);
+  }
+  await api("decisions/preferences",{mode:"friend",time_zone:"UTC",daily_limit:1,
+    enabled:true,invitations:true},"PUT");
   await send("canary-selected", 1);
+  const invitation = (await api("decisions/")).inbox.find(i => i.kind==="invite");
+  assert.equal(invitation.answer,"pending");
+  const start = {invitation_id:invitation.id,seconds:60};
+  await api("calls/start",start,"POST",409);
+  await api("decisions/respond",{id:invitation.id,answer:"accept"});
+  assert.ok(!(await api("calls/")).call_id);
+  const callPage = await browser.newPage();
+  callPage.setDefaultTimeout(9000);
+  callPage.on("pageerror",e => errors.push(e.message));
+  await callPage.goto(base + "/calls");
+  await callPage.fill("#key", key);
+  await callPage.click("#unlock button");
+  await callPage.click("#start button");
+  await callPage.locator("#controls").waitFor();
+  const call = await api("calls/");
+  assert.equal(call.session_id,invitation.session_id);
+  assert.equal(await callPage.locator("#voice").isChecked(),false);
+  await callPage.click("#hello");
+  await callPage.locator("#captions").filter({hasText:"听得到"}).waitFor();
+  await api("calls/interrupt",{call_id:call.call_id,turn:1});
+  await callPage.click("#unclear");
+  await callPage.locator("#state").filter({hasText:"识别失败"}).waitFor();
+  assert.equal((await api("calls/")).reason,"asr_failed");
+  await api("calls/start",start,"POST",409);
+  assert.equal(seen.length,1);
+  await callPage.close();
   const {records} = await api("inspector/records?namespace=event&subject_id=user");
   const source = records[0];
   const ref = {subject_id:"user",event_id:source.event_id,revision:source.revision};
@@ -97,7 +130,31 @@ async function run() {
   assert.ok(!JSON.stringify(seen[2]).includes("canary-selected"));
   await page.click("#mode-gal");
   assert.equal(await page.locator("#memory").isVisible(), false);
+  await page.check("#review-draft");
   await send("fiction-only",4);
+  assert.equal(await page.isChecked("#review-draft"),false);
+  const review = await api("approval/");
+  assert.equal(review.pending.length,1);
+  assert.equal(review.pending[0].source,"host");
+  assert.equal(review.pending[0].text,"receipt-4");
+  assert.equal(review.pending[0].binding.session_id,source.session_id);
+  const story = path.join(root,"state","approval","story.txt");
+  assert.ok(!fs.existsSync(story));
+  const editor = await browser.newPage();
+  editor.setDefaultTimeout(9000);
+  editor.on("pageerror",e => errors.push(e.message));
+  await editor.goto(base + "/approval");
+  await editor.fill("#key",key);
+  await editor.click("#connect");
+  const approve = editor.getByRole("button",{name:"仅批准这一次"});
+  await approve.waitFor();
+  assert.ok(await approve.isDisabled());
+  await editor.check("#pending input");
+  await approve.click();
+  await editor.locator("#story").filter({hasText:"receipt-4"}).waitFor();
+  assert.equal(fs.readFileSync(story,"utf8"),"receipt-4");
+  await api("approval/approve",review.pending[0].binding,"POST",409);
+  await editor.close();
   const scene = (await api("inspector/records?namespace=event&subject_id=user")).records.find(r=>r.payload.text==="fiction-only");
   assert.equal(scene.provenance.domain,"fictional_scene");
   const peer = (await api("inspector/records?namespace=event&subject_id=character")).records.find(r=>r.event_id===scene.event_id);
@@ -143,8 +200,30 @@ async function run() {
   assert.ok(replay.events.some(e => e.payload?.text === "receipt-4"));
   assert.ok(!JSON.stringify(replay.events).includes("canary-selected"));
   assert.equal(seen.length,5);
+  await page.click("#mode-gal");
+  await page.check("#review-draft");
+  await send("pending-before-erasure",6);
+  assert.equal((await api("approval/")).pending.length,1);
+  const erase = "inspector/erase/";
+  const session_id = source.session_id;
+  await page.close();
+  const preview = await api(erase+"preview",{session_id});
+  await api(erase+"confirm",{session_id,confirm:session_id,token:preview.token});
+  assert.equal((await api("approval/")).pending.length,0);
+  assert.equal(fs.readFileSync(story,"utf8"),"receipt-4");
+  assert.equal((await api("decisions/")).inbox.filter(i=>i.session_id===session_id).length,0);
+  assert.ok(!fs.existsSync(path.join(root,"state","sessions",session_id+".jsonl")));
+  assert.ok(!fs.existsSync(path.join(root,"home","controlled","sessions",session_id)));
+  const cli = spawn("./bin/noema",["-message","must-not-send","-session",session_id],{
+    env:{PATH:process.env.PATH,HOME:root,NOEMA_ENGINE:"controlled",NOEMA_API_BASE:"http://127.0.0.1:"+fixture.address().port+"/v1",
+      NOEMA_HOME:path.join(root,"home"),NOEMA_STATE_DIR:path.join(root,"state")},stdio:["ignore","ignore","pipe"]});
+  let cliError="";
+  cli.stderr.on("data",b=>cliError+=b);
+  const [status] = await once(cli,"close");
+  assert.equal(status,1);assert.match(cliError,/session revoked/);
+  assert.equal(seen.length,6);
   assert.deepEqual(errors,[]);
-  console.log("PASS controlled: browser + real Lucky loop + local SSE, five model calls, five replayed completions, stale + fictional selections blocked");
+  console.log("PASS controlled: browser + real Lucky loop + local SSE, six model calls, five replayed completions, stale + fictional selections blocked, review + revocation, two-client call interruption + fallback");
 }
 run().catch(e => {console.error(e);process.exitCode=1;}).finally(async () => {
   await browser?.close();

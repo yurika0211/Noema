@@ -28,6 +28,12 @@ func configureProduct(ctx context.Context, stateDir string, srv *transport.Serve
 		return fmt.Errorf("open story review: %w", err)
 	}
 	srv.Stories = stories
+	srv.OnErase = func(session string) error {
+		if err := stories.CancelSession(session); err != nil {
+			return err
+		}
+		return decisions.ForgetInvitations(preferences, session)
+	}
 	srv.Calls = calls.Open(ctx, preferences)
 	works, err := activity.OpenWithObserver(stateDir, observe)
 	if err != nil {

@@ -211,12 +211,24 @@ func (s *Service) CancelRun(ownerID, session, run string) error {
 	if !validScope(ownerID, session, run, "cancel") {
 		return ErrInvalid
 	}
+	return s.cancel(ownerID, session, run)
+}
+
+// CancelSession invalidates pending previews when their source session is withdrawn.
+// Already approved stories and the audit history are separate user-owned records.
+func (s *Service) CancelSession(session string) error {
+	if !validScope(owner, session, "withdraw", "cancel") {
+		return ErrInvalid
+	}
+	return s.cancel(owner, session, "")
+}
+func (s *Service) cancel(ownerID, session, run string) error {
 	return s.access(func(root *os.Root, now time.Time) error {
 		next := slices.Clone(s.audit)
 		changed := false
 		for i, r := range next {
 			k := r.Binding
-			if r.Status == "pending" && k.Owner == ownerID && k.SessionID == session && k.RunID == run {
+			if r.Status == "pending" && k.Owner == ownerID && k.SessionID == session && (run == "" || k.RunID == run) {
 				next[i].Status, next[i].Resolved = "cancelled", &now
 				changed = true
 			}

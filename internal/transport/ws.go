@@ -35,6 +35,7 @@ var upgrader = websocket.Upgrader{
 }
 
 type Server struct {
+	OnErase       func(string) error
 	Stories       *approval.Service
 	Calls         http.Handler
 	Addr          string
@@ -391,6 +392,10 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 			return "", errors.New("story unavailable")
 		}
 	}
+	release, err := s.Log.AcquireSession(sessionID)
+	if err != nil {
+		return "", err
+	}
 	events, err := s.Engine.StartTurn(ctx, engine.RunRequest{
 		HostContext: host, RunID: runID,
 		OwnerID:         "local",
@@ -400,18 +405,20 @@ func (s *Server) startChat(ctx context.Context, conn *wsConn, sessionID string, 
 		ClientRequestID: env.ClientRequestID,
 	})
 	if err != nil {
+		release()
 		turn := s.Observe.Start(protocol.Version, sessionID, runID, env.ClientRequestID)
 		s.Observe.Finish(turn, "error", errClass(err))
-		return "", err
-	}
-	release, err := s.Log.AcquireSession(sessionID)
-	if err != nil {
 		return "", err
 	}
 	s.turns.Add(1)
 	go func() {
 		defer s.turns.Done()
 		defer release()
+		// Keep the session lease through cancellation and native cleanup.
+		defer func() {
+			for range events {
+			}
+		}()
 		s.forward(ctx, conn, sessionID, runID, env.ClientRequestID, body, base, events)
 	}()
 	return runID, nil

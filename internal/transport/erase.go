@@ -170,6 +170,11 @@ func (e *erasure) erase(ctx context.Context, id string, review eventlog.Review) 
 	if err != nil {
 		return err
 	}
+	if s.OnErase != nil {
+		if err := s.OnErase(id); err != nil {
+			return err
+		}
+	}
 	if err := s.Log.PurgeSession(id); err != nil {
 		return err
 	}

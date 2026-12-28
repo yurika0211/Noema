@@ -49,13 +49,21 @@ func run(args []string) error {
 		return fmt.Errorf("-listen requires NOEMA_BIND_KEY / -api-key; /v1/* is rejected without a key, including loopback")
 	}
 
-	if listenAddr != "" {
+	if !*capsOnly {
 		if err := ensureStateDirOutsideHome(*stateDir, *home); err != nil {
 			return err
 		}
 	}
 	if os.Getenv("NOEMA_MODE") == "probe" && !*capsOnly && listenAddr == "" {
 		return fmt.Errorf("probe mode requires -listen or -capabilities")
+	}
+	sid := strings.TrimSpace(*sessionID)
+	if !*capsOnly && listenAddr == "" && sid != "" {
+		release, err := eventlog.AcquireSession(*stateDir, sid)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	prompt, err := loadSoul()
 	if err != nil {
@@ -147,13 +155,17 @@ func run(args []string) error {
 		}
 	}
 
-	sid := strings.TrimSpace(*sessionID)
 	if sid == "" {
 		id, err := adapter.NewSession(ctx)
 		if err != nil {
 			return err
 		}
 		sid = id
+		release, err := eventlog.AcquireSession(*stateDir, sid)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	fmt.Fprintf(os.Stdout, "home=%s session=%s\n", adapter.HomeDir(), sid)
 
