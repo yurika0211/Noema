@@ -97,6 +97,11 @@ async function run() {
   assert.ok(!JSON.stringify(seen[2]).includes("canary-selected"));
   await page.click("#mode-gal");
   assert.equal(await page.locator("#memory").isVisible(), false);
+  await page.fill("#draft","unsubmitted-scene");
+  await page.click("#mode-chat");
+  assert.equal(await page.inputValue("#draft"),"");
+  await page.click("#mode-gal");
+  assert.equal(await page.inputValue("#draft"),"unsubmitted-scene");
   await send("fiction-only",4);
   const scene = (await api("inspector/records?namespace=event&subject_id=user")).records.find(r=>r.payload.text==="fiction-only");
   assert.equal(scene.provenance.domain,"fictional_scene");
@@ -143,6 +148,15 @@ async function run() {
   assert.ok(replay.events.some(e => e.payload?.text === "receipt-4"));
   assert.ok(!JSON.stringify(replay.events).includes("canary-selected"));
   assert.equal(seen.length,5);
+  // Changing the destination must invalidate the old hello immediately.
+  const leaked = [];
+  page.on("request",r=>{ if (r.url().includes("/v1/inspector/")) leaked.push(r.url()); });
+  await page.fill("#ws","wss://example.invalid/v1/ws");
+  await page.fill("#key","different-synthetic-key");
+  assert.equal(await page.isVisible("#memory"),false);
+  await page.evaluate(()=>document.querySelector("#load-memory").click());
+  await page.waitForFunction(()=>document.querySelector("#memory").hidden);
+  assert.equal(leaked.length,0);
   assert.deepEqual(errors,[]);
   console.log("PASS controlled: browser + real Lucky loop + local SSE, five model calls, five replayed completions, stale + fictional selections blocked");
 }
